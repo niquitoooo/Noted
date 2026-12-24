@@ -35,6 +35,19 @@ class NoteIOLinkedTextTest {
     }
 
     @Test
+    fun hashAndQuestionMarkInTheFileNameAreNotCut() {
+        val (byPath, byName) = index("nota.md", "files/luces #knx.txt", "files/¿qué?.txt", "files/plano.txt")
+        val markdown = listOf(
+            "nota.md" to "[a](files/luces%20%23knx.txt) [b](files/%C2%BFqu%C3%A9%3F.txt) [c](files/plano.txt#seccion)"
+        )
+
+        assertEquals(
+            setOf("files/luces #knx.txt", "files/¿qué?.txt", "files/plano.txt"),
+            NoteIO.linkedTextFiles(markdown, byPath, byName)
+        )
+    }
+
+    @Test
     fun linkedMarkdownStaysANote() {
         val (byPath, byName) = index("padre.md", "hija.md")
         val markdown = listOf("padre.md" to "[Hija](hija.md)", "hija.md" to "hola")

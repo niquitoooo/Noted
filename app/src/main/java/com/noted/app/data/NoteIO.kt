@@ -496,14 +496,17 @@ object NoteIO {
             val (_, content) = splitFrontMatter(text)
             MARKDOWN_LINK.findAll(content).forEach { match ->
                 val target = match.groupValues[2]
-                val decoded = Uri.decode(target).substringBefore('#').substringBefore('?')
-                if (decoded.lowercase(Locale.ROOT).endsWith(".txt")) {
+                if (linkPath(target).lowercase(Locale.ROOT).endsWith(".txt")) {
                     resolveTarget(target, path, byPath, byName)?.let(linked::add)
                 }
             }
         }
         return linked
     }
+
+    /** La ruta de un enlace. Se corta antes de decodificar: un "%23" es un "#" del nombre, no un ancla. */
+    private fun linkPath(target: String): String =
+        Uri.decode(target.substringBefore('#').substringBefore('?'))
 
     private fun <T> resolveTarget(
         target: String,
@@ -518,9 +521,7 @@ object NoteIO {
             target.startsWith("#")
         ) return null
 
-        var clean = Uri.decode(target)
-            .substringBefore('#')
-            .substringBefore('?')
+        var clean = linkPath(target)
             .replace('\\', '/')
             .removePrefix("./")
             .removePrefix("/")
