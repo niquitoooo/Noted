@@ -1,6 +1,6 @@
 package com.noted.app.ui
 
-/** Las vistas de «Notas», en el orden en que las recorre el botón. */
+/** Las vistas de las listas de notas, en el orden en que las recorre el botón. */
 enum class NotesView {
     Grid, Cards, Compact;
 

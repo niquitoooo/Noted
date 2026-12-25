@@ -99,10 +99,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
      */
     val listState = LazyListState()
 
-    /** Lo mismo para las tarjetas de «Notas». */
+    /** Lo mismo para las tarjetas. */
     val cardsState = LazyStaggeredGridState()
 
-    /** Cómo se ve «Notas». */
+    /** Cómo se ven las listas de notas: la misma vista en todas. */
     var notesView by mutableStateOf(
         NotesView.from(preferences.getString(NOTES_VIEW_KEY, null), preferences.getBoolean(NOTES_GRID_KEY, true))
     )

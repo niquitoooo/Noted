@@ -324,8 +324,8 @@ fun NotesListScreen(
     val canReorder = (filter == NoteFilter.All || filter is NoteFilter.Notebook) && query.isBlank()
     // Guardada en el ViewModel: al volver de una nota la lista queda donde estaba.
     val lazyListState = vm.listState
-    // «Notas» va en la vista elegida; los cuadernos y lo demás, siempre en renglones.
-    val asCards = filter == NoteFilter.All && vm.notesView != NotesView.Compact
+    // La vista elegida vale para «Notas», cuadernos, etiquetas, fijadas y papelera.
+    val asCards = vm.notesView != NotesView.Compact
     val inGrid = vm.notesView == NotesView.Grid
     val cardsState = vm.cardsState
     val cardTexts by vm.cardTexts.collectAsState()
@@ -736,14 +736,12 @@ fun NotesListScreen(
                         }) {
                             Icon(Icons.Filled.Search, contentDescription = "Buscar")
                         }
-                        if (filter == NoteFilter.All) {
-                            // Como en Keep: el ícono es el de la vista a la que se pasa.
-                            IconButton(onClick = vm::nextNotesView) {
-                                when (vm.notesView.next) {
-                                    NotesView.Grid -> Icon(Icons.Outlined.GridView, "Ver en cuadrícula")
-                                    NotesView.Cards -> Icon(Icons.Outlined.ViewAgenda, "Ver en lista")
-                                    NotesView.Compact -> Icon(Icons.Outlined.ViewHeadline, "Ver en lista compacta")
-                                }
+                        // Como en Keep: el ícono es el de la vista a la que se pasa.
+                        IconButton(onClick = vm::nextNotesView) {
+                            when (vm.notesView.next) {
+                                NotesView.Grid -> Icon(Icons.Outlined.GridView, "Ver en cuadrícula")
+                                NotesView.Cards -> Icon(Icons.Outlined.ViewAgenda, "Ver en lista")
+                                NotesView.Compact -> Icon(Icons.Outlined.ViewHeadline, "Ver en lista compacta")
                             }
                         }
                         // Exportar e importar están solo en el menú lateral: el ⋮ queda
@@ -818,6 +816,18 @@ fun NotesListScreen(
                     }
                 }
 
+                // En la papelera, los cuadernos borrados van antes que las notas, en cualquier vista.
+                val trashNotebookCard: @Composable (String) -> Unit = { name ->
+                    TrashNotebookCard(
+                        name = name,
+                        icon = notebookIcons[name],
+                        iconFile = vm.notebookIconFile(notebookIcons[name]),
+                        count = notes.count { it.notebook == name },
+                        onOpen = { chooseFilter(NoteFilter.Notebook(name)) },
+                        onRestore = { vm.restoreNotebook(name) },
+                        onDelete = { permanentlyDeleting = name }
+                    )
+                }
                 CompositionLocalProvider(LocalViewConfiguration provides noteDragPress) {
                     if (visibleNotes.isEmpty() &&
                         !(filter == NoteFilter.Trash && trashNotebooks.isNotEmpty())
@@ -835,6 +845,12 @@ fun NotesListScreen(
                             verticalItemSpacing = 8.dp,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (filter == NoteFilter.Trash && trashNotebooks.isNotEmpty()) {
+                                val full = StaggeredGridItemSpan.FullLine
+                                item(key = "trash:cuadernos", span = full) { ListSectionTitle("Cuadernos") }
+                                items(trashNotebooks, key = { "trash:nb:$it" }, span = { full }) { trashNotebookCard(it) }
+                                if (rows.isNotEmpty()) item(key = "trash:notas", span = full) { ListSectionTitle("Notas") }
+                            }
                             items(
                                 rows,
                                 key = ::rowKey,
@@ -882,17 +898,7 @@ fun NotesListScreen(
                         ) {
                             if (filter == NoteFilter.Trash && trashNotebooks.isNotEmpty()) {
                                 item(key = "trash:cuadernos") { ListSectionTitle("Cuadernos") }
-                                items(trashNotebooks, key = { "trash:nb:$it" }) { name ->
-                                    TrashNotebookCard(
-                                        name = name,
-                                        icon = notebookIcons[name],
-                                        iconFile = vm.notebookIconFile(notebookIcons[name]),
-                                        count = notes.count { it.notebook == name },
-                                        onOpen = { chooseFilter(NoteFilter.Notebook(name)) },
-                                        onRestore = { vm.restoreNotebook(name) },
-                                        onDelete = { permanentlyDeleting = name }
-                                    )
-                                }
+                                items(trashNotebooks, key = { "trash:nb:$it" }) { trashNotebookCard(it) }
                                 if (rows.isNotEmpty()) item(key = "trash:notas") { ListSectionTitle("Notas") }
                             }
                             items(rows, key = ::rowKey) { row ->
@@ -1228,7 +1234,7 @@ private fun NoteMenu(
 private const val NOTE_DRAG_PRESS_MS = 1_000L
 
 /**
- * La tarjeta de «Notas»: título, portada o primera imagen, y comienzo del texto.
+ * La tarjeta de una nota: título, portada o primera imagen, y comienzo del texto.
  * Sirve para la cuadrícula ([inGrid]) y para una por fila.
  */
 @Composable
