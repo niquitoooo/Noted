@@ -102,13 +102,18 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     /** Lo mismo para las tarjetas de «Notas». */
     val cardsState = LazyStaggeredGridState()
 
-    /** Si «Notas» se ve en cuadrícula; si no, una tarjeta por fila. */
-    var notesInGrid by mutableStateOf(preferences.getBoolean(NOTES_GRID_KEY, true))
+    /** Cómo se ve «Notas». */
+    var notesView by mutableStateOf(
+        NotesView.from(preferences.getString(NOTES_VIEW_KEY, null), preferences.getBoolean(NOTES_GRID_KEY, true))
+    )
         private set
 
-    fun toggleNotesView() {
-        notesInGrid = !notesInGrid
-        preferences.edit().putBoolean(NOTES_GRID_KEY, notesInGrid).apply()
+    fun nextNotesView() {
+        // Las tarjetas y los renglones se desplazan por separado: se sigue en la misma nota.
+        if (notesView == NotesView.Compact) cardsState.requestScrollToItem(listState.firstVisibleItemIndex)
+        notesView = notesView.next
+        if (notesView == NotesView.Compact) listState.requestScrollToItem(cardsState.firstVisibleItemIndex)
+        preferences.edit().putString(NOTES_VIEW_KEY, notesView.name).apply()
     }
 
     private var cardTextCache = emptyMap<String, Pair<String, String>>()
@@ -582,6 +587,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
         const val TOOLBAR_ORDER_KEY = "toolbar_order"
         const val TOOLBAR_HIDDEN_KEY = "toolbar_hidden"
+        const val NOTES_VIEW_KEY = "notes_view"
         const val NOTES_GRID_KEY = "notes_grid"
     }
 }

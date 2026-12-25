@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material.icons.outlined.ViewHeadline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -84,6 +85,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -127,6 +129,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -320,8 +324,9 @@ fun NotesListScreen(
     val canReorder = (filter == NoteFilter.All || filter is NoteFilter.Notebook) && query.isBlank()
     // Guardada en el ViewModel: al volver de una nota la lista queda donde estaba.
     val lazyListState = vm.listState
-    // «Notas» va en tarjetas (cuadrícula o una por fila); los cuadernos y lo demás, en renglones.
-    val asCards = filter == NoteFilter.All
+    // «Notas» va en la vista elegida; los cuadernos y lo demás, siempre en renglones.
+    val asCards = filter == NoteFilter.All && vm.notesView != NotesView.Compact
+    val inGrid = vm.notesView == NotesView.Grid
     val cardsState = vm.cardsState
     val cardTexts by vm.cardTexts.collectAsState()
     // Al cambiar de cuaderno, etiqueta o filtro, la lista empieza arriba.
@@ -398,6 +403,13 @@ fun NotesListScreen(
             val byId = drop.associateBy { it.id }
             dragRows = PinnedSections.rows(finalIds.mapNotNull { byId[it] }) { it.pinned }
             vm.moveNote(noteId, target)
+        }
+    }
+    // Para arrastrar una nota hay que apretarla 1 segundo; si Android está ajustado a más, eso.
+    val systemPress = LocalViewConfiguration.current
+    val noteDragPress = remember(systemPress) {
+        object : ViewConfiguration by systemPress {
+            override val longPressTimeoutMillis = maxOf(NOTE_DRAG_PRESS_MS, systemPress.longPressTimeoutMillis)
         }
     }
     // Mantener apretada la nota la arrastra; igual en renglones y en tarjetas.
@@ -724,13 +736,14 @@ fun NotesListScreen(
                         }) {
                             Icon(Icons.Filled.Search, contentDescription = "Buscar")
                         }
-                        if (asCards) {
+                        if (filter == NoteFilter.All) {
                             // Como en Keep: el ícono es el de la vista a la que se pasa.
-                            IconButton(onClick = vm::toggleNotesView) {
-                                Icon(
-                                    if (vm.notesInGrid) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,
-                                    contentDescription = if (vm.notesInGrid) "Ver en lista" else "Ver en cuadrícula"
-                                )
+                            IconButton(onClick = vm::nextNotesView) {
+                                when (vm.notesView.next) {
+                                    NotesView.Grid -> Icon(Icons.Outlined.GridView, "Ver en cuadrícula")
+                                    NotesView.Cards -> Icon(Icons.Outlined.ViewAgenda, "Ver en lista")
+                                    NotesView.Compact -> Icon(Icons.Outlined.ViewHeadline, "Ver en lista compacta")
+                                }
                             }
                         }
                         // Exportar e importar están solo en el menú lateral: el ⋮ queda
@@ -805,108 +818,110 @@ fun NotesListScreen(
                     }
                 }
 
-                if (visibleNotes.isEmpty() &&
-                    !(filter == NoteFilter.Trash && trashNotebooks.isNotEmpty())
-                ) {
-                    EmptyState(
-                        isTrash = filter == NoteFilter.Trash,
-                        hasQuery = query.isNotBlank(),
-                        onCreate = { vm.createNote(notebook = (filter as? NoteFilter.Notebook)?.name) }
-                    )
-                } else if (asCards) {
-                    LazyVerticalStaggeredGrid(
-                        columns = if (vm.notesInGrid) StaggeredGridCells.Adaptive(140.dp) else StaggeredGridCells.Fixed(1),
-                        state = cardsState,
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
-                        verticalItemSpacing = 8.dp,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                CompositionLocalProvider(LocalViewConfiguration provides noteDragPress) {
+                    if (visibleNotes.isEmpty() &&
+                        !(filter == NoteFilter.Trash && trashNotebooks.isNotEmpty())
                     ) {
-                        items(
-                            rows,
-                            key = ::rowKey,
-                            span = { row ->
-                                if (row is PinnedSections.Row.Header) StaggeredGridItemSpan.FullLine
-                                else StaggeredGridItemSpan.SingleLane
+                        EmptyState(
+                            isTrash = filter == NoteFilter.Trash,
+                            hasQuery = query.isNotBlank(),
+                            onCreate = { vm.createNote(notebook = (filter as? NoteFilter.Notebook)?.name) }
+                        )
+                    } else if (asCards) {
+                        LazyVerticalStaggeredGrid(
+                            columns = if (inGrid) StaggeredGridCells.Adaptive(140.dp) else StaggeredGridCells.Fixed(1),
+                            state = cardsState,
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
+                            verticalItemSpacing = 8.dp,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(
+                                rows,
+                                key = ::rowKey,
+                                span = { row ->
+                                    if (row is PinnedSections.Row.Header) StaggeredGridItemSpan.FullLine
+                                    else StaggeredGridItemSpan.SingleLane
+                                }
+                            ) { row ->
+                                ReorderableItem(cardsReorderState, key = rowKey(row)) { isDragging ->
+                                    if (row is PinnedSections.Row.Header) {
+                                        ListSectionTitle(if (row.pinned) "Notas fijadas" else "Notas")
+                                        return@ReorderableItem
+                                    }
+                                    val note = (row as PinnedSections.Row.Item).value
+                                    NotePreviewCard(
+                                        note = note,
+                                        text = cardTexts[note.id] ?: note.summary,
+                                        inGrid = inGrid,
+                                        coverFile = vm.coverFile(note),
+                                        attachmentFile = vm::attachmentFile,
+                                        iconFile = vm.iconFile(note),
+                                        modifier = dragHandle(note, isDragging),
+                                        place = if (showPlace) ({ PlaceLabel(placeOf(note), notebookIcons, vm::notebookIconFile) }) else null,
+                                        onOpen = { onOpenNote(note.id) },
+                                        menu = {
+                                            NoteMenu(
+                                                note = note,
+                                                onIconClick = { iconTarget = note },
+                                                onTogglePin = { vm.togglePin(note.id) },
+                                                onMoveRequest = { notebookTarget = note },
+                                                onTrash = { vm.moveToTrash(note.id) },
+                                                onRestore = { vm.restore(note.id) },
+                                                onDelete = { deleteTarget = note }
+                                            )
+                                        }
+                                    )
+                                }
                             }
-                        ) { row ->
-                            ReorderableItem(cardsReorderState, key = rowKey(row)) { isDragging ->
+                        }
+                    } else {
+                        LazyColumn(
+                            state = lazyListState,
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (filter == NoteFilter.Trash && trashNotebooks.isNotEmpty()) {
+                                item(key = "trash:cuadernos") { ListSectionTitle("Cuadernos") }
+                                items(trashNotebooks, key = { "trash:nb:$it" }) { name ->
+                                    TrashNotebookCard(
+                                        name = name,
+                                        icon = notebookIcons[name],
+                                        iconFile = vm.notebookIconFile(notebookIcons[name]),
+                                        count = notes.count { it.notebook == name },
+                                        onOpen = { chooseFilter(NoteFilter.Notebook(name)) },
+                                        onRestore = { vm.restoreNotebook(name) },
+                                        onDelete = { permanentlyDeleting = name }
+                                    )
+                                }
+                                if (rows.isNotEmpty()) item(key = "trash:notas") { ListSectionTitle("Notas") }
+                            }
+                            items(rows, key = ::rowKey) { row ->
                                 if (row is PinnedSections.Row.Header) {
-                                    ListSectionTitle(if (row.pinned) "Notas fijadas" else "Notas")
-                                    return@ReorderableItem
+                                    // También es destino del arrastre, para que la nota
+                                    // pase por encima del título y las demás se corran.
+                                    ReorderableItem(reorderState, key = rowKey(row)) {
+                                        ListSectionTitle(if (row.pinned) "Notas fijadas" else "Notas")
+                                    }
+                                    return@items
                                 }
                                 val note = (row as PinnedSections.Row.Item).value
-                                NotePreviewCard(
-                                    note = note,
-                                    text = cardTexts[note.id] ?: note.summary,
-                                    inGrid = vm.notesInGrid,
-                                    coverFile = vm.coverFile(note),
-                                    attachmentFile = vm::attachmentFile,
-                                    iconFile = vm.iconFile(note),
-                                    modifier = dragHandle(note, isDragging),
-                                    place = if (showPlace) ({ PlaceLabel(placeOf(note), notebookIcons, vm::notebookIconFile) }) else null,
-                                    onOpen = { onOpenNote(note.id) },
-                                    menu = {
-                                        NoteMenu(
-                                            note = note,
-                                            onIconClick = { iconTarget = note },
-                                            onTogglePin = { vm.togglePin(note.id) },
-                                            onMoveRequest = { notebookTarget = note },
-                                            onTrash = { vm.moveToTrash(note.id) },
-                                            onRestore = { vm.restore(note.id) },
-                                            onDelete = { deleteTarget = note }
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        state = lazyListState,
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (filter == NoteFilter.Trash && trashNotebooks.isNotEmpty()) {
-                            item(key = "trash:cuadernos") { ListSectionTitle("Cuadernos") }
-                            items(trashNotebooks, key = { "trash:nb:$it" }) { name ->
-                                TrashNotebookCard(
-                                    name = name,
-                                    icon = notebookIcons[name],
-                                    iconFile = vm.notebookIconFile(notebookIcons[name]),
-                                    count = notes.count { it.notebook == name },
-                                    onOpen = { chooseFilter(NoteFilter.Notebook(name)) },
-                                    onRestore = { vm.restoreNotebook(name) },
-                                    onDelete = { permanentlyDeleting = name }
-                                )
-                            }
-                            if (rows.isNotEmpty()) item(key = "trash:notas") { ListSectionTitle("Notas") }
-                        }
-                        items(rows, key = ::rowKey) { row ->
-                            if (row is PinnedSections.Row.Header) {
-                                // También es destino del arrastre, para que la nota
-                                // pase por encima del título y las demás se corran.
-                                ReorderableItem(reorderState, key = rowKey(row)) {
-                                    ListSectionTitle(if (row.pinned) "Notas fijadas" else "Notas")
+                                ReorderableItem(reorderState, key = note.id) { isDragging ->
+                                    NoteCard(
+                                        note = note,
+                                        modifier = dragHandle(note, isDragging),
+                                        iconFile = vm.iconFile(note),
+                                        place = if (showPlace) ({ PlaceLabel(placeOf(note), notebookIcons, vm::notebookIconFile) }) else null,
+                                        onIconClick = { iconTarget = note },
+                                        onOpen = { onOpenNote(note.id) },
+                                        onTogglePin = { vm.togglePin(note.id) },
+                                        onMoveRequest = {
+                                            notebookTarget = note
+                                        },
+                                        onTrash = { vm.moveToTrash(note.id) },
+                                        onRestore = { vm.restore(note.id) },
+                                        onDelete = { deleteTarget = note }
+                                    )
                                 }
-                                return@items
-                            }
-                            val note = (row as PinnedSections.Row.Item).value
-                            ReorderableItem(reorderState, key = note.id) { isDragging ->
-                                NoteCard(
-                                    note = note,
-                                    modifier = dragHandle(note, isDragging),
-                                    iconFile = vm.iconFile(note),
-                                    place = if (showPlace) ({ PlaceLabel(placeOf(note), notebookIcons, vm::notebookIconFile) }) else null,
-                                    onIconClick = { iconTarget = note },
-                                    onOpen = { onOpenNote(note.id) },
-                                    onTogglePin = { vm.togglePin(note.id) },
-                                    onMoveRequest = {
-                                        notebookTarget = note
-                                    },
-                                    onTrash = { vm.moveToTrash(note.id) },
-                                    onRestore = { vm.restore(note.id) },
-                                    onDelete = { deleteTarget = note }
-                                )
                             }
                         }
                     }
@@ -1209,6 +1224,8 @@ private fun NoteMenu(
         }
     }
 }
+
+private const val NOTE_DRAG_PRESS_MS = 1_000L
 
 /**
  * La tarjeta de «Notas»: título, portada o primera imagen, y comienzo del texto.

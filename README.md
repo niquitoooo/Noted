@@ -21,7 +21,8 @@ queda en el aparato.
 - **Tarjetas de enlace**: al pegar un link, la app trae título, descripción e
   imagen del sitio y los guarda localmente.
 - **Portada e ícono por nota** (emoji o imagen), con encuadre ajustable.
-- **Dos vistas para las notas sueltas**: cuadrícula o lista, con foto y texto de cada nota.
+- **Tres vistas para las notas sueltas**: cuadrícula o lista, con foto y texto de cada nota,
+  y lista compacta, solo con el título.
 - **Cuadernos**, notas fijadas, orden manual y papelera (también de cuadernos).
 - **Búsqueda** en título, texto y enlaces, hecha en la base, sin cargar todo en memoria.
 - **Barra del editor configurable**: 18 botones que se ordenan, ocultan y muestran.
