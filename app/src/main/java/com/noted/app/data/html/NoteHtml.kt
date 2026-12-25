@@ -15,12 +15,15 @@ import org.jsoup.nodes.TextNode
 object NoteHtml {
 
     private const val SUMMARY_MAX = 200
+    private const val CARD_MAX = 600
 
     // Lo que empieza un renglón nuevo.
     private val BLOCKS = setOf(
         "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "ul", "ol", "li", "hr",
         "table", "thead", "tbody", "tr", "th", "td", "center", "article", "section", "dt",
     )
+
+    private val LISTS = setOf("ul", "ol", "li")
 
     private const val NOTE_LINK = "a[data-note-id]"
     private const val FILE_LINK = "a[data-file-id]"
@@ -36,6 +39,25 @@ object NoteHtml {
      */
     fun plainText(html: String, attachments: List<Attachment> = emptyList()): String =
         plainText(body(html), attachments.associate { it.id to it.name })
+
+    /**
+     * El texto para la tarjeta de la lista: el de [plainText] sin los nombres de las imágenes, con
+     * ☐ o ☑ delante de cada tarea, hasta [CARD_MAX] caracteres.
+     */
+    fun cardText(html: String): String {
+        val body = body(html)
+        body.select("li[data-checked]").forEach { item ->
+            // La marca va adentro del primer bloque del ítem: suelta quedaría en su propio renglón.
+            var target = item
+            while (true) {
+                val first = target.childNodes().firstOrNull { !isBlankText(it) } as? Element ?: break
+                if (first.normalName() !in BLOCKS || first.normalName() in LISTS) break
+                target = first
+            }
+            target.prependText(if (item.attr("data-checked") == "true") "☑ " else "☐ ")
+        }
+        return plainText(body, emptyMap()).take(CARD_MAX)
+    }
 
     /** El primer renglón no vacío de [plainText] (sin adjuntos), hasta 200 caracteres. */
     fun summary(html: String): String = summary(body(html))

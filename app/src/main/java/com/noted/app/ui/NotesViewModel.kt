@@ -3,6 +3,7 @@ package com.noted.app.ui
 import android.app.Application
 import android.net.Uri
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +18,7 @@ import com.noted.app.data.NoteFilter
 import com.noted.app.data.NotesRepository
 import com.noted.app.data.NoteIO
 import com.noted.app.data.containerOf
+import com.noted.app.data.html.NoteHtml
 import com.noted.app.data.html.NoteMarkdown
 import com.noted.app.data.nestedNoteIds
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +33,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -94,6 +98,34 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
      * lista sale de pantalla y, al volver, sigue en el mismo lugar.
      */
     val listState = LazyListState()
+
+    /** Lo mismo para las tarjetas de «Notas». */
+    val cardsState = LazyStaggeredGridState()
+
+    /** Si «Notas» se ve en cuadrícula; si no, una tarjeta por fila. */
+    var notesInGrid by mutableStateOf(preferences.getBoolean(NOTES_GRID_KEY, true))
+        private set
+
+    fun toggleNotesView() {
+        notesInGrid = !notesInGrid
+        preferences.edit().putBoolean(NOTES_GRID_KEY, notesInGrid).apply()
+    }
+
+    private var cardTextCache = emptyMap<String, Pair<String, String>>()
+
+    /** El texto de la tarjeta de cada nota, por id. Solo se rehace el de las que cambiaron. */
+    val cardTexts = repository.notes.map { list ->
+        val old = cardTextCache
+        val fresh = list.associate { note ->
+            note.id to (old[note.id]?.takeIf { it.first == note.body } ?: (note.body to NoteHtml.cardText(note.body)))
+        }
+        cardTextCache = fresh
+        fresh.mapValues { it.value.second }
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyMap()
+    )
 
     /** El orden de los cuadernos en el menú. */
     val notebookOrder = repository.notebookOrder.stateIn(
@@ -550,5 +582,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
         const val TOOLBAR_ORDER_KEY = "toolbar_order"
         const val TOOLBAR_HIDDEN_KEY = "toolbar_hidden"
+        const val NOTES_GRID_KEY = "notes_grid"
     }
 }

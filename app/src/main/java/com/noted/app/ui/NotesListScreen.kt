@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,10 +30,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -93,6 +100,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -120,7 +128,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import sh.calvin.reorderable.rememberReorderableLazyStaggeredGridState
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -310,6 +320,10 @@ fun NotesListScreen(
     val canReorder = (filter == NoteFilter.All || filter is NoteFilter.Notebook) && query.isBlank()
     // Guardada en el ViewModel: al volver de una nota la lista queda donde estaba.
     val lazyListState = vm.listState
+    // «Notas» va en tarjetas (cuadrícula o una por fila); los cuadernos y lo demás, en renglones.
+    val asCards = filter == NoteFilter.All
+    val cardsState = vm.cardsState
+    val cardTexts by vm.cardTexts.collectAsState()
     // Al cambiar de cuaderno, etiqueta o filtro, la lista empieza arriba.
     // (Solo si el filtro cambió: al volver de una nota se conserva el lugar.)
     var shownFilter by remember { mutableStateOf(filter) }
@@ -317,6 +331,7 @@ fun NotesListScreen(
         if (filter != shownFilter) {
             shownFilter = filter
             lazyListState.scrollToItem(0)
+            cardsState.scrollToItem(0)
         }
     }
     // Con alguna fijada, la lista va en dos secciones con título (donde hoy las
@@ -351,16 +366,23 @@ fun NotesListScreen(
         ) {
             lazyListState.scrollToItem(0)
         }
+        if (topHeader && cardsState.firstVisibleItemIndex == 1 && cardsState.firstVisibleItemScrollOffset == 0) {
+            cardsState.scrollToItem(0)
+        }
     }
-    val reorderState = rememberReorderableLazyListState(lazyListState) { from, to ->
+    fun moveRow(from: Int, to: Int) {
         if (latestCanReorder && draggingId != null) {
             val current = dragRows ?: latestBaseRows
             // Nada sube por encima del primer título.
-            val aboveFirstHeader = to.index == 0 && current.firstOrNull() is PinnedSections.Row.Header
-            if (from.index in current.indices && to.index in current.indices && !aboveFirstHeader) {
-                dragRows = current.toMutableList().apply { add(to.index, removeAt(from.index)) }
+            val aboveFirstHeader = to == 0 && current.firstOrNull() is PinnedSections.Row.Header
+            if (from in current.indices && to in current.indices && !aboveFirstHeader) {
+                dragRows = current.toMutableList().apply { add(to, removeAt(from)) }
             }
         }
+    }
+    val reorderState = rememberReorderableLazyListState(lazyListState) { from, to -> moveRow(from.index, to.index) }
+    val cardsReorderState = rememberReorderableLazyStaggeredGridState(cardsState) { from, to ->
+        moveRow(from.index, to.index)
     }
     fun finishDrag(noteId: String) {
         val current = dragRows
@@ -378,6 +400,22 @@ fun NotesListScreen(
             vm.moveNote(noteId, target)
         }
     }
+    // Mantener apretada la nota la arrastra; igual en renglones y en tarjetas.
+    fun ReorderableCollectionItemScope.dragHandle(note: Note, isDragging: Boolean): Modifier =
+        Modifier
+            .longPressDraggableHandle(
+                enabled = canReorder,
+                onDragStarted = {
+                    draggingId = note.id
+                    if (dragRows == null) dragRows = latestBaseRows
+                },
+                onDragStopped = { finishDrag(note.id) }
+            )
+            .graphicsLayer {
+                val scale = if (isDragging) 1.015f else 1f
+                scaleX = scale
+                scaleY = scale
+            }
 
     var notebookAction by remember { mutableStateOf<String?>(null) }
     var notebookName by remember { mutableStateOf("") }
@@ -686,6 +724,15 @@ fun NotesListScreen(
                         }) {
                             Icon(Icons.Filled.Search, contentDescription = "Buscar")
                         }
+                        if (asCards) {
+                            // Como en Keep: el ícono es el de la vista a la que se pasa.
+                            IconButton(onClick = vm::toggleNotesView) {
+                                Icon(
+                                    if (vm.notesInGrid) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,
+                                    contentDescription = if (vm.notesInGrid) "Ver en lista" else "Ver en cuadrícula"
+                                )
+                            }
+                        }
                         // Exportar e importar están solo en el menú lateral: el ⋮ queda
                         // para la papelera («Vaciar papelera»).
                         if (filter == NoteFilter.Trash) {
@@ -766,6 +813,53 @@ fun NotesListScreen(
                         hasQuery = query.isNotBlank(),
                         onCreate = { vm.createNote(notebook = (filter as? NoteFilter.Notebook)?.name) }
                     )
+                } else if (asCards) {
+                    LazyVerticalStaggeredGrid(
+                        columns = if (vm.notesInGrid) StaggeredGridCells.Adaptive(140.dp) else StaggeredGridCells.Fixed(1),
+                        state = cardsState,
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
+                        verticalItemSpacing = 8.dp,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            rows,
+                            key = ::rowKey,
+                            span = { row ->
+                                if (row is PinnedSections.Row.Header) StaggeredGridItemSpan.FullLine
+                                else StaggeredGridItemSpan.SingleLane
+                            }
+                        ) { row ->
+                            ReorderableItem(cardsReorderState, key = rowKey(row)) { isDragging ->
+                                if (row is PinnedSections.Row.Header) {
+                                    ListSectionTitle(if (row.pinned) "Notas fijadas" else "Notas")
+                                    return@ReorderableItem
+                                }
+                                val note = (row as PinnedSections.Row.Item).value
+                                NotePreviewCard(
+                                    note = note,
+                                    text = cardTexts[note.id] ?: note.summary,
+                                    inGrid = vm.notesInGrid,
+                                    coverFile = vm.coverFile(note),
+                                    attachmentFile = vm::attachmentFile,
+                                    iconFile = vm.iconFile(note),
+                                    modifier = dragHandle(note, isDragging),
+                                    place = if (showPlace) ({ PlaceLabel(placeOf(note), notebookIcons, vm::notebookIconFile) }) else null,
+                                    onOpen = { onOpenNote(note.id) },
+                                    menu = {
+                                        NoteMenu(
+                                            note = note,
+                                            onIconClick = { iconTarget = note },
+                                            onTogglePin = { vm.togglePin(note.id) },
+                                            onMoveRequest = { notebookTarget = note },
+                                            onTrash = { vm.moveToTrash(note.id) },
+                                            onRestore = { vm.restore(note.id) },
+                                            onDelete = { deleteTarget = note }
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
                 } else {
                     LazyColumn(
                         state = lazyListState,
@@ -787,16 +881,11 @@ fun NotesListScreen(
                             }
                             if (rows.isNotEmpty()) item(key = "trash:notas") { ListSectionTitle("Notas") }
                         }
-                        items(rows, key = { row ->
-                            when (row) {
-                                is PinnedSections.Row.Header -> if (row.pinned) "header:pinned" else "header:others"
-                                is PinnedSections.Row.Item -> row.value.id
-                            }
-                        }) { row ->
+                        items(rows, key = ::rowKey) { row ->
                             if (row is PinnedSections.Row.Header) {
                                 // También es destino del arrastre, para que la nota
                                 // pase por encima del título y las demás se corran.
-                                ReorderableItem(reorderState, key = if (row.pinned) "header:pinned" else "header:others") {
+                                ReorderableItem(reorderState, key = rowKey(row)) {
                                     ListSectionTitle(if (row.pinned) "Notas fijadas" else "Notas")
                                 }
                                 return@items
@@ -805,42 +894,9 @@ fun NotesListScreen(
                             ReorderableItem(reorderState, key = note.id) { isDragging ->
                                 NoteCard(
                                     note = note,
-                                    modifier = Modifier
-                                        .longPressDraggableHandle(
-                                            enabled = canReorder,
-                                            onDragStarted = {
-                                                draggingId = note.id
-                                                if (dragRows == null) dragRows = latestBaseRows
-                                            },
-                                            onDragStopped = { finishDrag(note.id) }
-                                        )
-                                        .graphicsLayer {
-                                            val scale = if (isDragging) 1.015f else 1f
-                                            scaleX = scale
-                                            scaleY = scale
-                                        },
+                                    modifier = dragHandle(note, isDragging),
                                     iconFile = vm.iconFile(note),
-                                    place = if (showPlace) {
-                                        {
-                                            val place = placeOf(note)
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                PlaceIcon(
-                                                    place, notebookIcons, vm::notebookIconFile,
-                                                    size = 13.dp, tint = MaterialTheme.colorScheme.primary
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(
-                                                    place.ifEmpty { "Notas" },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        null
-                                    },
+                                    place = if (showPlace) ({ PlaceLabel(placeOf(note), notebookIcons, vm::notebookIconFile) }) else null,
                                     onIconClick = { iconTarget = note },
                                     onOpen = { onOpenNote(note.id) },
                                     onTogglePin = { vm.togglePin(note.id) },
@@ -958,6 +1014,27 @@ fun NotesListScreen(
     }
 }
 
+private fun rowKey(row: PinnedSections.Row<Note>): String = when (row) {
+    is PinnedSections.Row.Header -> if (row.pinned) "header:pinned" else "header:others"
+    is PinnedSections.Row.Item -> row.value.id
+}
+
+/** Al buscar en varios lugares, el cuaderno de la nota. */
+@Composable
+private fun PlaceLabel(place: String, icons: Map<String, String>, iconFile: (String?) -> File?) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        PlaceIcon(place, icons, iconFile, size = 13.dp, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(4.dp))
+        Text(
+            place.ifEmpty { "Notas" },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 /** Título de sección de la lista de notas ("Notas fijadas", "Notas"). */
 @Composable
 private fun ListSectionTitle(text: String) {
@@ -1021,8 +1098,6 @@ private fun NoteCard(
     onRestore: () -> Unit,
     onDelete: () -> Unit
 ) {
-    var menu by remember { mutableStateOf(false) }
-
     Card(
         onClick = onOpen,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -1054,70 +1129,167 @@ private fun NoteCard(
                 place?.invoke()
             }
 
-            Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Filled.MoreVert,
-                        contentDescription = "Opciones",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (note.trashed) {
-                        DropdownMenuItem(
-                            text = { Text("Restaurar") },
-                            leadingIcon = { Icon(Icons.Filled.RestoreFromTrash, contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onRestore()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Eliminar definitivamente") },
-                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onDelete()
-                            }
-                        )
-                    } else {
-                        DropdownMenuItem(
-                            text = { Text(if (note.pinned) "Desfijar" else "Fijar arriba") },
-                            leadingIcon = { Icon(Icons.Filled.PushPin, contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onTogglePin()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Cambiar ícono") },
-                            leadingIcon = { Icon(Icons.Filled.EmojiSymbols, contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onIconClick()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Mover nota") },
-                            leadingIcon = { Icon(Icons.Filled.AutoStories, contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onMoveRequest()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Enviar a papelera") },
-                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onTrash()
-                            }
-                        )
+            NoteMenu(note, onIconClick, onTogglePin, onMoveRequest, onTrash, onRestore, onDelete)
+        }
+    }
+}
+
+/** El ⋮ de una nota de la lista. */
+@Composable
+private fun NoteMenu(
+    note: Note,
+    onIconClick: () -> Unit,
+    onTogglePin: () -> Unit,
+    onMoveRequest: () -> Unit,
+    onTrash: () -> Unit,
+    onRestore: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }, modifier = Modifier.size(36.dp)) {
+            Icon(
+                Icons.Filled.MoreVert,
+                contentDescription = "Opciones",
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (note.trashed) {
+                DropdownMenuItem(
+                    text = { Text("Restaurar") },
+                    leadingIcon = { Icon(Icons.Filled.RestoreFromTrash, contentDescription = null) },
+                    onClick = {
+                        menu = false
+                        onRestore()
                     }
-                }
+                )
+                DropdownMenuItem(
+                    text = { Text("Eliminar definitivamente") },
+                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                    onClick = {
+                        menu = false
+                        onDelete()
+                    }
+                )
+            } else {
+                DropdownMenuItem(
+                    text = { Text(if (note.pinned) "Desfijar" else "Fijar arriba") },
+                    leadingIcon = { Icon(Icons.Filled.PushPin, contentDescription = null) },
+                    onClick = {
+                        menu = false
+                        onTogglePin()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Cambiar ícono") },
+                    leadingIcon = { Icon(Icons.Filled.EmojiSymbols, contentDescription = null) },
+                    onClick = {
+                        menu = false
+                        onIconClick()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Mover nota") },
+                    leadingIcon = { Icon(Icons.Filled.AutoStories, contentDescription = null) },
+                    onClick = {
+                        menu = false
+                        onMoveRequest()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Enviar a papelera") },
+                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                    onClick = {
+                        menu = false
+                        onTrash()
+                    }
+                )
             }
         }
     }
+}
+
+/**
+ * La tarjeta de «Notas»: título, portada o primera imagen, y comienzo del texto.
+ * Sirve para la cuadrícula ([inGrid]) y para una por fila.
+ */
+@Composable
+private fun NotePreviewCard(
+    note: Note,
+    text: String,
+    inGrid: Boolean,
+    coverFile: File?,
+    attachmentFile: (com.noted.app.data.Attachment) -> File,
+    iconFile: File?,
+    modifier: Modifier = Modifier,
+    place: (@Composable () -> Unit)? = null,
+    onOpen: () -> Unit,
+    menu: @Composable () -> Unit
+) {
+    val visual = remember(note.attachments, note.body) {
+        note.attachments.filter { it.isImage || it.isVideo || it.isPdf }.minByOrNull { note.body.indexOf(it.id) }
+    }
+    Card(
+        onClick = onOpen,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.padding(start = 14.dp, top = 4.dp, end = 2.dp)) {
+            if (note.icon != null) {
+                NoteIcon(note, iconFile, Modifier.padding(top = 7.dp, end = 8.dp), size = 22.dp)
+            }
+            Column(Modifier.weight(1f).padding(top = 7.dp)) {
+                // Sin título, el lugar es del texto; sin nada, «Sin título».
+                if (note.title.isNotBlank() || text.isBlank()) {
+                    Text(
+                        text = note.displayTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    PreviewText(text, inGrid)
+                }
+                place?.invoke()
+            }
+            menu()
+        }
+        val cover = note.cover
+        if (cover != null) {
+            CoverView(
+                cover, coverFile, note.coverX, note.coverY, note.coverScale,
+                Modifier.padding(top = 8.dp).fillMaxWidth().aspectRatio(if (inGrid) 2f else 4f)
+            )
+        } else if (visual != null) {
+            // Al cambiar de vista se pide de nuevo: si no, queda la chica de la cuadrícula, borrosa.
+            key(inGrid) {
+                NoteThumbnail(
+                    visual, attachmentFile(visual),
+                    Modifier.padding(top = 8.dp).fillMaxWidth().aspectRatio(if (inGrid) 4f / 3f else 2f)
+                )
+            }
+        }
+        if (note.title.isNotBlank() && text.isNotBlank()) {
+            PreviewText(text, inGrid, Modifier.padding(start = 14.dp, top = 8.dp, end = 14.dp))
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun PreviewText(text: String, inGrid: Boolean, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = if (inGrid) 10 else 6,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -1126,7 +1298,7 @@ private fun NoteThumbnail(
     file: java.io.File,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RectangleShape
     when {
         attachment.isImage -> AsyncImage(
             model = file,

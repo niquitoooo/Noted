@@ -67,6 +67,14 @@ class NoteHtmlTest {
     }
 
     @Test
+    fun cardTextMarksTasksAndSkipsImages() {
+        val html = toHtml("Compras\n- [ ] pan\n- [x] leche\n- viñeta\n[foto.jpg](noted://att/p1)")
+
+        assertEquals("Compras\n☐ pan\n☑ leche\nviñeta", NoteHtml.cardText(html))
+        assertEquals(600, NoteHtml.cardText(toHtml("a".repeat(900))).length)
+    }
+
+    @Test
     fun summaryIsFirstNonBlankLine() {
         assertEquals("Primer renglón", NoteHtml.summary(toHtml("\n  \nPrimer renglón\nsegundo")))
         // Una imagen o una nota de adentro no dan renglón de resumen.
