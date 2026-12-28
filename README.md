@@ -5,7 +5,7 @@ queda en el aparato.
 
 <p align="center"><img src="media/banner.png" alt="Noted: anotá todo, sin cuentas, sin nube" width="840"></p>
 
-<h3 align="center"><a href="https://github.com/niquitoooo/Noted/releases/latest">⬇ Descargar para Android</a></h3>
+<p align="center"><a href="https://github.com/niquitoooo/Noted/releases/latest/download/Noted.apk"><img src="media/descargar.svg" alt="Descargar" height="52"></a></p>
 <p align="center">APK gratis, para Android 8 o superior. <a href="#instalar">Cómo instalarla</a></p>
 
 ## Qué hace
