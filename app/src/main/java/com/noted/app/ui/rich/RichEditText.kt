@@ -539,7 +539,15 @@ class RichEditText(context: Context) : EditText(context) {
         if (ready && cursorReportPending) reportCursor()
     }
 
+    /**
+     * Dónde cae el toque que está por darle el foco al campo, o -1. Sin ponerlo antes, Android
+     * repone por un instante la selección que tenía (el final del texto) y hay teclados que se
+     * quedan con esa y llevan el cursor ahí al abrirse.
+     */
+    private var focusTapOffset = -1
+
     override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
+        if (focused && focusTapOffset >= 0) setSelection(focusTapOffset)
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
         if (ready && focused) reportCursor()
     }
@@ -962,7 +970,12 @@ class RichEditText(context: Context) : EditText(context) {
             }
         }
         if (swallowsFingerMove(event)) return true
-        return super.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP && !isFocused) focusTapOffset = getOffsetForPosition(event.x, event.y)
+        try {
+            return super.onTouchEvent(event)
+        } finally {
+            focusTapOffset = -1
+        }
     }
 
     /** Qué se hace con el movimiento del dedo en este toque. */

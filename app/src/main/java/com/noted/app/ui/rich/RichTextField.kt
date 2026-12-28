@@ -4,7 +4,9 @@ import android.content.Context
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.MaterialTheme
@@ -15,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -71,7 +74,9 @@ fun RichTextField(
     val field = remember { arrayOfNulls<RichEditText>(1) }
     var isFocused by remember { mutableStateOf(false) }
     var cursor by remember { mutableStateOf<Rect?>(null) }
-    val cursorMargin = with(LocalDensity.current) { 32.dp.toPx() }
+    val density = LocalDensity.current
+    val cursorMargin = with(density) { 32.dp.toPx() }
+    val ime = WindowInsets.ime
     val currentOnFocusChanged by rememberUpdatedState(onFocusChanged)
     val onMedia = LocalReceiveMedia.current
 
@@ -88,13 +93,26 @@ fun RichTextField(
         onFocusRequestConsumed()
     }
 
+    suspend fun showCursor() {
+        val rect = cursor ?: return
+        withFrameNanos { } // esperar el layout con el texto nuevo o con el teclado
+        bringIntoViewRequester.bringIntoView(rect.copy(top = rect.top - cursorMargin, bottom = rect.bottom + cursorMargin))
+    }
+
     // Mientras se escribe (por ejemplo, Enter sostenido) la nota sigue al cursor, con un
     // margen para que no quede pegado al borde ni bajo la barra.
     LaunchedEffect(cursor, isFocused) {
+        if (isFocused) showCursor()
+    }
+
+    // Al subir, el teclado achica la nota y puede tapar el cursor. Al bajar no hace falta.
+    LaunchedEffect(isFocused, ime, density) {
         if (!isFocused) return@LaunchedEffect
-        val rect = cursor ?: return@LaunchedEffect
-        withFrameNanos { } // esperar el layout con el texto nuevo
-        bringIntoViewRequester.bringIntoView(rect.copy(top = rect.top - cursorMargin, bottom = rect.bottom + cursorMargin))
+        var last = ime.getBottom(density)
+        snapshotFlow { ime.getBottom(density) }.collect { bottom ->
+            if (bottom > last) showCursor()
+            last = bottom
+        }
     }
 
     AndroidView(
