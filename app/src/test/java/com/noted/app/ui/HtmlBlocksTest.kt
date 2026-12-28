@@ -152,7 +152,7 @@ class HtmlBlocksTest {
     fun textSlotsAreNotSaved() {
         val html = "$photoHtml<div>a</div>$reportHtml"
         val blocks = parse(html, bookmarks = emptyList())
-        assertEquals(listOf("text:", "media:p1", "text:p|a", "media:f1", "text:"), shape(blocks))
+        assertEquals(listOf("media:p1", "text:p|a", "media:f1", "text:"), shape(blocks))
         assertEquals(html, HtmlBlocks.serialize(blocks, attachments, emptyList(), titles))
     }
 
@@ -160,7 +160,7 @@ class HtmlBlocksTest {
     fun emptyTextBetweenBlocksIsBlankLine() {
         val html = "$photoHtml<div><br></div>$reportHtml"
         val blocks = parse(html, bookmarks = emptyList())
-        assertEquals(listOf("text:", "media:p1", "text:", "media:f1", "text:"), shape(blocks))
+        assertEquals(listOf("media:p1", "text:", "media:f1", "text:"), shape(blocks))
         assertEquals(html, HtmlBlocks.serialize(blocks, attachments, emptyList(), titles))
         // Una viñeta vacía al final no es un lugar para escribir: se guarda.
         val item = "<div>a</div><ul><li><br></li></ul>"
@@ -171,7 +171,7 @@ class HtmlBlocksTest {
     fun collapsedToggleKeepsClass() {
         val html = section("T", "<div>x</div>", open = false)
         val blocks = parse(html, emptyList(), emptyList())
-        assertEquals(listOf("text:", "toggle:T:false", "text:p|x (adentro)", "text:"), shape(blocks))
+        assertEquals(listOf("toggle:T:false", "text:p|x (adentro)", "text:"), shape(blocks))
         assertEquals(html, save(blocks))
         // Abierto, sin la clase.
         val open = section("T", "<div>x</div>")
@@ -193,7 +193,7 @@ class HtmlBlocksTest {
         val html = "<div><a data-note-id=\"n7\" data-non-editable=\"true\" " +
             "href=\"noted://open-note?id=n7\">Vieja</a></div>"
         val blocks = parse(html, emptyList(), emptyList())
-        assertEquals(listOf("text:", "note:n7", "text:"), shape(blocks))
+        assertEquals(listOf("note:n7", "text:"), shape(blocks))
         assertEquals(html.replace("Vieja", "Nueva"), save(blocks, mapOf("n7" to "Nueva")))
         // Si la nota ya no está, como hoy: "Sin título".
         assertEquals(html.replace("Vieja", "Sin título"), save(blocks, emptyMap()))

@@ -284,6 +284,13 @@ internal class DragDropController(
         // renglón conserva su formato: un título sigue siendo título.
         val (before, after) = text.value.split(offset, keepBlockBelow = true)
 
+        // Sin nada arriba del corte no queda un texto vacío: el bloque ocupa ese lugar.
+        if (offset == 0 && after.plain.isNotEmpty()) {
+            blocks[textIndex] = text.copy(value = after)
+            blocks.addAll(textIndex, moved.reparented(text.parentKey))
+            return text.key
+        }
+
         blocks[textIndex] = text.copy(value = before.dropTrailingNewline())
         var insertAt = textIndex + 1
         blocks.addAll(insertAt, moved.reparented(text.parentKey))
@@ -584,6 +591,30 @@ internal object BlockCommands {
         return key
     }
 
+    /**
+     * Parte el texto [target] del lugar [index] en [point] y pone [inserted] en el medio. Sin nada
+     * arriba del corte no queda un texto vacío: [inserted] ocupa ese lugar. Devuelve la clave del
+     * texto de abajo.
+     */
+    private fun insertInText(
+        blocks: MutableList<EditorBlock>,
+        index: Int,
+        target: EditorBlock.Text,
+        point: InsertPoint?,
+        inserted: List<EditorBlock>,
+    ): String {
+        val (before, after) = splitAt(target.value, point)
+        if (RichHtml.isBlank(before.text)) {
+            blocks[index] = target.copy(value = after, realLine = false)
+            blocks.addAll(index, inserted)
+            return target.key
+        }
+        val below = EditorBlock.Text(newKey(), after, target.parentKey)
+        blocks[index] = target.copy(value = before)
+        blocks.addAll(index + 1, inserted + below)
+        return below.key
+    }
+
     fun insertToggle(
         blocks: MutableList<EditorBlock>,
         tree: BlockTree,
@@ -612,18 +643,14 @@ internal object BlockCommands {
             val parentKey = target.parentKey
             val (before, after) = splitAt(target.value, point)
 
-            blocks[index] = target.copy(value = before)
-            blocks.add(
-                index + 1,
-                EditorBlock.Toggle(toggleKey, "Desplegable", true, parentKey)
-            )
-            blocks.add(
-                index + 2,
-                EditorBlock.Text(textKey, RichText.Empty, parentKey = toggleKey)
-            )
-            if (after.plain.isNotEmpty()) {
-                blocks.add(index + 3, EditorBlock.Text(newKey(), after, parentKey))
-            }
+            blocks.removeAt(index)
+            blocks.addAll(index, buildList {
+                // Sin nada arriba del corte, el desplegable ocupa ese lugar.
+                if (!RichHtml.isBlank(before.text)) add(target.copy(value = before))
+                add(EditorBlock.Toggle(toggleKey, "Desplegable", true, parentKey))
+                add(EditorBlock.Text(textKey, RichText.Empty, parentKey = toggleKey))
+                if (after.plain.isNotEmpty()) add(EditorBlock.Text(newKey(), after, parentKey))
+            })
         }
         return textKey
     }
@@ -654,26 +681,7 @@ internal object BlockCommands {
             return key
         }
 
-        val parentKey = target.parentKey
-        val (before, after) = splitAt(target.value, point)
-
-        blocks[index] = target.copy(value = before)
-
-        var insertAt = index + 1
-        created.forEach { attachment ->
-            blocks.add(
-                insertAt,
-                EditorBlock.Media("media-${attachment.id}", attachment.id, parentKey)
-            )
-            insertAt++
-        }
-
-        val nextKey = newKey()
-        blocks.add(
-            insertAt,
-            EditorBlock.Text(nextKey, after, parentKey)
-        )
-        return nextKey
+        return insertInText(blocks, index, target, point, created.map { EditorBlock.Media("media-${it.id}", it.id, target.parentKey) })
     }
 
     fun insertBookmark(
@@ -701,20 +709,7 @@ internal object BlockCommands {
             return key
         }
 
-        val parentKey = target.parentKey
-        val (before, after) = splitAt(target.value, point)
-
-        blocks[index] = target.copy(value = before)
-        blocks.add(
-            index + 1,
-            EditorBlock.Bookmark("bookmark-${bookmark.id}", bookmark.id, parentKey)
-        )
-        val nextKey = newKey()
-        blocks.add(
-            index + 2,
-            EditorBlock.Text(nextKey, after, parentKey)
-        )
-        return nextKey
+        return insertInText(blocks, index, target, point, listOf(EditorBlock.Bookmark("bookmark-${bookmark.id}", bookmark.id, target.parentKey)))
     }
 
     fun removeMedia(blocks: MutableList<EditorBlock>, block: EditorBlock.Media) {
@@ -756,17 +751,7 @@ internal object BlockCommands {
             return key
         }
 
-        val parentKey = target.parentKey
-        val (before, after) = splitAt(target.value, point)
-
-        blocks[index] = target.copy(value = before)
-        blocks.add(index + 1, EditorBlock.NoteLink(newKey(), noteId, parentKey))
-        val nextKey = newKey()
-        blocks.add(
-            index + 2,
-            EditorBlock.Text(nextKey, after, parentKey)
-        )
-        return nextKey
+        return insertInText(blocks, index, target, point, listOf(EditorBlock.NoteLink(newKey(), noteId, target.parentKey)))
     }
 
     fun removeNoteLink(blocks: MutableList<EditorBlock>, block: EditorBlock.NoteLink) {
@@ -860,25 +845,26 @@ internal object BlockCommands {
 /**
  * Parte [value] en el cursor o la selección de [point] (sin cursor, al final), como los
  * botones de insertar: lo de abajo empieza sin la marca de bloque del renglón (decisión 5).
+ * Un renglón vacío justo arriba del corte es el del cursor: lo ocupa lo que se inserta.
  */
 private fun splitAt(value: RichText, point: InsertPoint?): Pair<RichText, RichText> {
     val length = value.plain.length
     val start = (point?.selection?.min ?: length).coerceIn(0, length)
     val end = (point?.selection?.max ?: length).coerceIn(start, length)
-    return value.split(start, end)
+    val (before, after) = value.split(start, end)
+    val emptyLine = before.plain.endsWith('\n') && RichHtml.blockMarksAt(before.text, before.plain.length).isEmpty()
+    return (if (emptyLine) before.dropTrailingNewline() else before) to after
 }
 
 internal fun newKey(): String = UUID.randomUUID().toString()
 
 /**
- * Siempre tiene que haber un texto donde escribir: al principio y al final de la
- * nota, y al final de cada desplegable. Se usa al abrir la nota y después de mover
- * bloques, así lo que se ve al editar es lo mismo que se ve al reabrir.
+ * Siempre tiene que haber un texto donde escribir: al final de la nota y de cada desplegable.
+ * Arriba del primer bloque no: se veía como un renglón de más (pedido del usuario, 27/12/2026);
+ * ahí se escribe con Enter desde el título. Se usa al abrir la nota y después de mover bloques, así
+ * lo que se ve al editar es lo mismo que se ve al reabrir.
  */
 internal fun ensureTextSlots(blocks: MutableList<EditorBlock>) {
-    if (blocks.firstOrNull() !is EditorBlock.Text) {
-        blocks.add(0, EditorBlock.Text(newKey(), RichText.Empty))
-    }
     // El último bloque de la raíz (un desplegable va seguido de sus hijos en la lista).
     if (blocks.lastOrNull { it.parentKey == null } !is EditorBlock.Text) {
         blocks.add(EditorBlock.Text(newKey(), RichText.Empty))

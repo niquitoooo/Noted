@@ -42,6 +42,52 @@ class BlockCommandsTest {
         assertEquals(TextRange(0), (blocks.last() as EditorBlock.Text).value.selection)
     }
 
+    /** Pone un enlace en [at] del texto [html] que sigue a una foto, y devuelve cómo queda. */
+    private fun linkAt(html: String, at: Int): List<String> {
+        val blocks = mutableListOf(EditorBlock.Media("media-p1", "p1"), text("t", html))
+        val below = BlockCommands.insertBookmark(blocks, BlockTree(blocks), mutableMapOf(), InsertPoint("t", TextRange(at)),
+            com.noted.app.data.Bookmark(id = "b1", url = "https://x.com", title = "x"))
+        assertEquals(blocks.last().key, below)
+        assertEquals(TextRange(0), (blocks.last() as EditorBlock.Text).value.selection)
+        return blockShape(blocks).drop(1)
+    }
+
+    @Test
+    fun linkTakesTheEmptyLine() {
+        // Todo el texto vacío (abajo de otra tarjeta) y el renglón vacío después de un Enter.
+        assertEquals(listOf("bookmark:b1", "text:"), linkAt("", 0))
+        assertEquals(listOf("text:p|a", "bookmark:b1", "text:"), linkAt("<div>a</div><div><br></div>", 2))
+        // Al principio de un renglón con texto, ese texto queda abajo.
+        assertEquals(listOf("bookmark:b1", "text:p|a"), linkAt("<div>a</div>", 0))
+        assertEquals(listOf("text:p|a", "bookmark:b1", "text:p|b"), linkAt("<div>a</div><div>b</div>", 2))
+        // De dos renglones vacíos se ocupa uno solo; una viñeta vacía no es un renglón vacío.
+        assertEquals(listOf("text:p|a\np|", "bookmark:b1", "text:"), linkAt("<div>a</div><div><br></div><div><br></div>", 3))
+        assertEquals(listOf("text:p|a\nbullet0|", "bookmark:b1", "text:"), linkAt("<div>a</div><ul><li><br></li></ul>", 2))
+    }
+
+    /** Pone un desplegable en [at] del texto [html], y devuelve cómo queda. */
+    private fun toggleAt(html: String, at: Int): List<String> {
+        val blocks = mutableListOf<EditorBlock>(text("t", html))
+        BlockCommands.insertToggle(blocks, BlockTree(blocks), InsertPoint("t", TextRange(at)))
+        ensureTextSlots(blocks)
+        return blockShape(blocks)
+    }
+
+    @Test
+    fun toggleTakesTheEmptyLine() {
+        val toggle = listOf("toggle:Desplegable:true", "text: (adentro)")
+        assertEquals(toggle + "text:", toggleAt("", 0))
+        assertEquals(listOf("text:p|a") + toggle + "text:", toggleAt("<div>a</div><div><br></div>", 2))
+        assertEquals(toggle + "text:p|a", toggleAt("<div>a</div>", 0))
+    }
+
+    @Test
+    fun dropAtTheTopOfATextLeavesNoEmptyLine() {
+        val blocks = mutableListOf(text("t", "<div>a</div>"), EditorBlock.Media("media-p1", "p1"))
+        DragDropController(blocks, BlockTree(blocks)).dropText("media-p1", PendingDrop.Text("t", offset = 0, lineTop = 0f))
+        assertEquals(listOf("media:p1", "text:p|a"), shape(blocks))
+    }
+
     @Test
     fun removeMediaJoinsTexts() {
         val media = EditorBlock.Media("media-p1", "p1")
@@ -242,9 +288,9 @@ class BlockCommandsTest {
             EditorFocus("t", null, TextRange(1)),
             BarAction.Heading,
         ) { RichCommands.toggleLine(it, LineFormat.Heading2) }
-        // Con los lugares para escribir arriba y abajo (ensureTextSlots).
-        assertEquals(listOf("text:", "checklist:T", "text:"), blockShape(blocks))
-        val list = blocks[1] as EditorBlock.Checklist
+        // Con el lugar para escribir abajo (ensureTextSlots).
+        assertEquals(listOf("checklist:T", "text:"), blockShape(blocks))
+        val list = blocks[0] as EditorBlock.Checklist
         assertEquals(EditorFocus(list.key, list.items[0].id, TextRange(1)), focus)
     }
 

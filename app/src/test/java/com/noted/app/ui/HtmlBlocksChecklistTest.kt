@@ -83,7 +83,7 @@ class HtmlBlocksChecklistTest {
     fun checklistInsideToggleIsChild() {
         val html = NoteMarkdown.toHtml("<details open>\n<summary>T</summary>\n- [ ] a\n  - [x] b\n</details>", emptyList())
         assertEquals(
-            listOf("text:", "toggle:T:true", "checklist:a,-x:b (adentro)", "text: (adentro)", "text:"),
+            listOf("toggle:T:true", "checklist:a,-x:b (adentro)", "text: (adentro)", "text:"),
             blockShape(parse(html)),
         )
     }
@@ -92,7 +92,7 @@ class HtmlBlocksChecklistTest {
     fun inlineFormatInItem() {
         val html = "<ul><li data-checked=\"false\"><b>A</b> <a href=\"https://a.com\">x</a></li></ul>"
         val blocks = parse(html)
-        assertEquals(listOf("text:", "checklist:A x", "text:"), blockShape(blocks))
+        assertEquals(listOf("checklist:A x", "text:"), blockShape(blocks))
         assertEquals(html, save(blocks))
     }
 
@@ -154,7 +154,7 @@ class HtmlBlocksChecklistTest {
         val html = "<ul><li data-checked=\"false\"><br></li><li data-checked=\"true\">a</li>" +
             "<li data-checked=\"false\"><br></li></ul>"
         val blocks = parse(html)
-        assertEquals(listOf("text:", "checklist:,x:a,", "text:"), blockShape(blocks))
+        assertEquals(listOf("checklist:,x:a,", "text:"), blockShape(blocks))
         assertEquals(html, save(blocks))
     }
 

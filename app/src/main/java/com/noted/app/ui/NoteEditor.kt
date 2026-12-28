@@ -763,8 +763,9 @@ fun NoteEditorScreen(
         keyboardRequest++
     }
 
-    /** Desde el título, al principio del primer texto del cuerpo. */
+    /** Desde el título, al principio del cuerpo. Si no empieza con un texto, se agrega uno para escribir arriba. */
     fun focusFirstText() {
+        if (blocks.firstOrNull() !is EditorBlock.Text) blocks.add(0, EditorBlock.Text(newKey(), RichText.Empty))
         val index = blocks.indexOfFirst { it is EditorBlock.Text && isBlockVisible(it) }
         val firstText = blocks.getOrNull(index) as? EditorBlock.Text ?: return
         blocks[index] = firstText.copy(value = firstText.value.withSelection(TextRange(0)))
@@ -814,6 +815,7 @@ fun NoteEditorScreen(
 
     fun insertToggle() {
         val key = BlockCommands.insertToggle(blocks, tree, currentInsertPoint())
+        ensureTextSlots(blocks)
         if (key != null) {
             focusRequestKey = key
             focusedKey = key
@@ -1025,6 +1027,7 @@ fun NoteEditorScreen(
     fun checklistText(block: EditorBlock.Checklist): String = block.items.joinToString("\n") { it.value.plain }
 
     var columnTop by remember { mutableFloatStateOf(0f) }
+    var columnLeft by remember { mutableFloatStateOf(0f) }
     var columnBottom by remember { mutableFloatStateOf(0f) }
     /** Borde inferior de la cabecera de la nota, en la ventana (sube al desplazar). */
     var headerBottom by remember { mutableFloatStateOf(0f) }
@@ -1039,15 +1042,15 @@ fun NoteEditorScreen(
     var dragStartTop by remember { mutableFloatStateOf(0f) }
     var dragStartGrab by remember { mutableFloatStateOf(0f) }
     var dragStartHeight by remember { mutableFloatStateOf(0f) }
+    /** Con «Mover», [fingerY] es el borde de arriba de la copia: cuánto más abajo está el dedo. */
+    var liftGrab by remember { mutableFloatStateOf(0f) }
     var overlayHeight by remember { mutableIntStateOf(0) }
     var dragDirection by remember { mutableFloatStateOf(0f) }
     val blockBounds = remember { mutableStateMapOf<String, Rect>() }
     val edgePx = with(LocalDensity.current) { 64.dp.toPx() }
     val autoScrollThreshold = with(LocalDensity.current) { 40.dp.toPx() }
-    // Velocidad del auto-scroll, en px por segundo: arranca suave al entrar en
-    // la zona del borde y llega al máximo cuando la copia lo pasa.
-    val autoScrollMinSpeed = with(LocalDensity.current) { 250.dp.toPx() }
-    val autoScrollMaxSpeed = with(LocalDensity.current) { 1600.dp.toPx() }
+    // Velocidad máxima del auto-scroll, en px por segundo, con el dedo en el borde.
+    val autoScrollMaxSpeed = with(LocalDensity.current) { 800.dp.toPx() }
 
     // Borde superior de la copia flotante, en coordenadas de ventana. El dedo
     // queda en la misma proporción de la copia que en el bloque agarrado.
@@ -1060,22 +1063,13 @@ fun NoteEditorScreen(
         return fingerY - overlayHeight * grabFraction
     }
 
-    // Auto-scroll según lo que se ve: la copia toca el borde hacia el que se
-    // la viene moviendo. Exigir esa dirección evita que una copia que ya nace
-    // pegada a un borde arrastre la nota para el lado contrario. Devuelve la
-    // velocidad con signo (px/s), mayor cuanto más se mete la copia en el borde.
+    // Auto-scroll con el dedo cerca de un borde, como al arrastrar un ítem de checklist: con el
+    // borde de la copia, una foto alta desplazaba la nota con el dedo todavía en el medio. Solo
+    // hacia donde se la viene moviendo: un bloque agarrado cerca de un borde no arrastra la nota
+    // para el lado contrario. Devuelve la velocidad con signo (px/s).
     fun dragAutoScrollSpeed(): Float {
-        val top = dragPreviewTop()
-        val depth = when {
-            dragDirection < 0f -> -(columnTop + edgePx - top)
-            dragDirection > 0f -> top + overlayHeight - (columnBottom - edgePx)
-            else -> 0f
-        }
-        if (depth == 0f || (depth < 0f) != (dragDirection < 0f)) return 0f
-        val intensity = (abs(depth) / edgePx).coerceIn(0f, 1f)
-        val speed = autoScrollMinSpeed +
-            (autoScrollMaxSpeed - autoScrollMinSpeed) * intensity * intensity
-        return if (depth < 0f) -speed else speed
+        val speed = checklistEdgeSpeed(fingerY + liftGrab, columnTop, columnBottom, edgePx, autoScrollMaxSpeed)
+        return if (speed * dragDirection > 0f) speed else 0f
     }
 
     fun updateBlockDragTarget() {
@@ -1146,6 +1140,7 @@ fun NoteEditorScreen(
 
     fun finishBlockDrag(commit: Boolean) {
         lifted = false
+        liftGrab = 0f
         dragActive[0] = false
         val key = draggingKey
         val pending = pendingDrop
@@ -1392,6 +1387,7 @@ fun NoteEditorScreen(
                             .onGloballyPositioned { coords ->
                                 val bounds = coords.boundsInWindow()
                                 columnTop = bounds.top
+                                columnLeft = bounds.left
                                 columnBottom = bounds.bottom
                             }
                             .alpha(if (restoringScroll) 0f else 1f)
@@ -1828,17 +1824,25 @@ fun NoteEditorScreen(
                     }
 
                     pendingDrop?.let { drop ->
+                        // El ancho de donde va a quedar: el de los textos de ahí (la nota o el
+                        // desplegable), que siempre tienen uno (ensureTextSlots).
+                        val slotKey = when (drop) {
+                            is PendingDrop.Text -> drop.textKey
+                            is PendingDrop.Block ->
+                                blocks.firstOrNull { it is EditorBlock.Text && it.parentKey == drop.parentKey }?.key
+                        }
+                        val slot = slotKey?.let { blockBounds[it] } ?: return@let
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.primary,
                             thickness = 2.dp,
                             modifier = Modifier
-                                .fillMaxWidth()
                                 .offset {
                                     IntOffset(
-                                        0,
+                                        (slot.left - columnLeft).roundToInt(),
                                         (drop.lineTop - columnTop).roundToInt()
                                     )
                                 }
+                                .width(with(LocalDensity.current) { slot.width.toDp() })
                         )
                     }
 
@@ -1872,6 +1876,7 @@ fun NoteEditorScreen(
                                     if (lifted) {
                                         Modifier.pointerInput(draggingBlock.key) {
                                             detectDragGestures(
+                                                onDragStart = { liftGrab = it.y },
                                                 onDrag = { change, dragAmount ->
                                                     change.consume()
                                                     dragBlockBy(dragAmount.y)
