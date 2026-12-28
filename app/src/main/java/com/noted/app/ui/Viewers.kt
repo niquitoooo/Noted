@@ -227,22 +227,24 @@ fun MediaGalleryScreen(
                 }
             }
 
-            Surface(
-                color = Color.Black.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 12.dp)
-            ) {
-                Text(
-                    text = "${page + 1} / ${attachments.size}",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
+            if (!immersive) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                ) {
+                    Text(
+                        text = "${page + 1} / ${attachments.size}",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
             }
 
-            if (page > 0) {
+            if (!immersive && page > 0) {
                 IconButton(
                     onClick = {
                         scope.launch { pagerState.animateScrollToPage(page - 1) }
@@ -260,7 +262,7 @@ fun MediaGalleryScreen(
                 }
             }
 
-            if (page < attachments.lastIndex) {
+            if (!immersive && page < attachments.lastIndex) {
                 IconButton(
                     onClick = {
                         scope.launch { pagerState.animateScrollToPage(page + 1) }
