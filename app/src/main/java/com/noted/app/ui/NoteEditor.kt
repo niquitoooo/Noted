@@ -85,7 +85,6 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StrikethroughS
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.outlined.EmojiEmotions
@@ -193,7 +192,6 @@ import com.noted.app.data.NotesRepository
 import com.noted.app.data.html.NoteHtml
 import com.noted.app.ui.emoji.EmojiPickerSheet
 import com.noted.app.ui.rich.ARROW_EDGE_END
-import com.noted.app.ui.rich.DIVIDER_CHAR
 import com.noted.app.ui.rich.InlineFormat
 import com.noted.app.ui.rich.LocalReceiveMedia
 import com.noted.app.ui.rich.LineFormat
@@ -206,10 +204,8 @@ import com.noted.app.ui.rich.releaseRichField
 import com.noted.app.ui.rich.rememberRichStyle
 import com.noted.app.ui.rich.withEmptyLineAtEnd
 import com.noted.app.ui.rich.withSelection
-import com.noted.app.util.formatDate
 import com.noted.app.util.humanSize
 import com.noted.app.util.mimeIcon
-import com.noted.app.util.shareText
 import com.noted.app.util.typeLabel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -327,7 +323,6 @@ fun NoteEditorScreen(
     val coverFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.setCoverFromUri(note.id, uri) { adjustingCover = true }
     }
-    var showInfo by remember { mutableStateOf(false) }
     var showNotebook by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showLinkDialog by remember { mutableStateOf(false) }
@@ -1020,12 +1015,6 @@ fun NoteEditorScreen(
             .filterNot { it in trashedNotebooks }
     }
 
-    // Sobre el texto sin el carácter del separador.
-    fun countedText(block: EditorBlock.Text): String = block.value.plain.replace(DIVIDER_CHAR.toString(), "")
-    // Cada ítem es un renglón: sus palabras cuentan, y sus caracteres con un `\n` entre
-    // ítems, como cuentan los renglones de un texto.
-    fun checklistText(block: EditorBlock.Checklist): String = block.items.joinToString("\n") { it.value.plain }
-
     var columnTop by remember { mutableFloatStateOf(0f) }
     var columnLeft by remember { mutableFloatStateOf(0f) }
     var columnBottom by remember { mutableFloatStateOf(0f) }
@@ -1212,9 +1201,6 @@ fun NoteEditorScreen(
                     )
                 },
                 actions = {
-                    IconButton(onClick = { launchPicker() }) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = "Adjuntar archivo")
-                    }
                     IconButton(onClick = { vm.togglePin(note.id) }) {
                         Icon(
                             imageVector = Icons.Filled.PushPin,
@@ -1228,14 +1214,6 @@ fun NoteEditorScreen(
                             Icon(Icons.Filled.MoreVert, contentDescription = "Más")
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text(if (note.pinned) "Desfijar" else "Fijar arriba") },
-                                leadingIcon = { Icon(Icons.Filled.PushPin, contentDescription = null) },
-                                onClick = {
-                                    menu = false
-                                    vm.togglePin(note.id)
-                                }
-                            )
                             DropdownMenuItem(
                                 text = { Text("Ícono") },
                                 leadingIcon = { Icon(Icons.Outlined.EmojiEmotions, contentDescription = null) },
@@ -1261,33 +1239,6 @@ fun NoteEditorScreen(
                                 onClick = {
                                     menu = false
                                     showNotebook = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Compartir como texto") },
-                                leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
-                                onClick = {
-                                    menu = false
-                                    persist()
-                                    val text = HtmlBlocks.shareText(
-                                        blocks,
-                                        attachmentsById.values.toList(),
-                                        bookmarksById.values.toList(),
-                                        noteTitles()
-                                    )
-                                    shareText(
-                                        context,
-                                        "# ${note.displayTitle}\n\n$text",
-                                        note.displayTitle
-                                    )
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Información") },
-                                leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
-                                onClick = {
-                                    menu = false
-                                    showInfo = true
                                 }
                             )
                             DropdownMenuItem(
@@ -1932,41 +1883,6 @@ fun NoteEditorScreen(
             }
         }
     }
-    }
-
-    if (showInfo) {
-        // También el texto de los ítems de las checklists.
-        val characters = blocks.filterIsInstance<EditorBlock.Text>().sumOf { countedText(it).length } +
-            blocks.filterIsInstance<EditorBlock.Checklist>().sumOf { checklistText(it).length }
-        val totalSize = attachmentsById.values.sumOf { it.size }
-        // Solo con el diálogo abierto: contarlas acá arriba leería los bloques en cada tecla.
-        val wordCount = blocks.sumOf { block ->
-            when (block) {
-                is EditorBlock.Text -> countWords(countedText(block))
-                is EditorBlock.Checklist -> block.items.sumOf { countWords(it.value.plain) }
-                else -> 0
-            }
-        }
-        AlertDialog(
-            onDismissRequest = { showInfo = false },
-            title = { Text("Información") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    InfoRow("Creada", formatDate(note.createdAt))
-                    InfoRow("Modificada", formatDate(note.updatedAt))
-                    InfoRow("Palabras", wordCount.toString())
-                    InfoRow("Caracteres", characters.toString())
-                    InfoRow("Adjuntos", "${attachmentsById.size} (${humanSize(totalSize)})")
-                    InfoRow("Cuaderno", note.notebook ?: "—")
-                    if (note.tags.isNotEmpty()) {
-                        InfoRow("Etiquetas", note.tags.joinToString(", ") { "#$it" })
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showInfo = false }) { Text("Cerrar") }
-            }
-        )
     }
 
     if (showNotebook) {
@@ -2948,23 +2864,6 @@ private fun CardMenuButton(description: String, onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(96.dp)
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-    }
-}
-
 // ------------------------------------------------------------------ toolbar
 
 @Composable
@@ -3106,7 +3005,3 @@ private fun ToolbarButton(
     }
 }
 
-// ------------------------------------------------------------------ helpers
-
-private fun countWords(text: String): Int =
-    text.split(Regex("\\s+")).count { it.isNotBlank() }

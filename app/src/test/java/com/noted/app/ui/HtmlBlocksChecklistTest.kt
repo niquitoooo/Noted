@@ -159,13 +159,6 @@ class HtmlBlocksChecklistTest {
     }
 
     @Test
-    fun shareTextLists() {
-        val html = "<div>a</div><ul><li data-checked=\"false\">A</li><li data-checked=\"true\">B</li>" +
-            "<ul><li data-checked=\"false\">C</li></ul></ul><div>b</div>"
-        assertEquals("a\nA\nB\nC\nb", HtmlBlocks.shareText(parse(html), emptyList(), emptyList(), emptyMap()))
-    }
-
-    @Test
     fun toRichTextWritesOneLinePerItem() {
         val items = listOf(item("A"), item("B", checked = true), item("C", nested = true))
         assertEquals(

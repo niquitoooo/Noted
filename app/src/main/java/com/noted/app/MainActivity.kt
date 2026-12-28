@@ -1,6 +1,8 @@
 package com.noted.app
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import com.noted.app.ui.Appearance
 import com.noted.app.ui.NotesViewModel
 import com.noted.app.ui.NotedApp
 import com.noted.app.ui.NotedTheme
@@ -19,8 +22,14 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: NotesViewModel by viewModels()
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        Appearance.overrideMode(this, newBase)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Appearance.applyMode(this)
         enableEdgeToEdge()
 
         if (savedInstanceState == null) {
@@ -37,6 +46,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // El cambio de claro a oscuro no recrea esta pantalla: hay que volver a elegir el color
+    // de la hora y los íconos de la barra de estado.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     // Cambios hechos fuera del editor (papelera, fijar, reordenar) también se

@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noted.app.data.NotesRepository
 import com.noted.app.data.SharedLink
+import com.noted.app.ui.Appearance
 import com.noted.app.ui.NotedTheme
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -97,6 +98,11 @@ import java.util.UUID
  * Se puede elegir el cuaderno.
  */
 class ShareActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        Appearance.overrideMode(this, newBase)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

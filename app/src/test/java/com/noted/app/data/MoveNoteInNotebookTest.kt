@@ -76,6 +76,25 @@ class MoveNoteInNotebookTest {
     }
 
     @Test
+    fun `una nota movida a un cuaderno queda primera, y deshacer la devuelve a su lugar`() {
+        val repo = mixed()
+        repo.titled("z", null)
+        val before = repo.notes.value.first { it.title == "y" }
+        assertEquals(listOf("z", "y"), repo.titlesIn(null))
+
+        repo.setNotebook(before.id, "Casa")
+        assertEquals(listOf("y", "a", "b", "c"), repo.titlesIn("Casa"))
+        // Elegir el cuaderno en el que ya está no la mueve.
+        val b = repo.notes.value.first { it.title == "b" }
+        repo.setNotebook(b.id, "Casa")
+        assertEquals(listOf("y", "a", "b", "c"), repo.titlesIn("Casa"))
+
+        repo.setNotebook(before.id, null, before.sortOrder)
+        assertEquals(listOf("z", "y"), repo.titlesIn(null))
+        assertEquals(listOf("a", "b", "c"), repo.titlesIn("Casa"))
+    }
+
+    @Test
     fun `las notas de afuera del cuaderno no cambian de orden y queda guardado`() {
         val repo = mixed()
         repo.drag("Casa", "a", 2)

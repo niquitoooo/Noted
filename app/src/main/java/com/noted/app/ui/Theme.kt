@@ -3,6 +3,7 @@ package com.noted.app.ui
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -10,95 +11,21 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlin.math.cos
+import kotlin.math.sin
 
 /*
  * Material You 3:
- *  - En Android 12+ se usa la paleta dinámica del fondo de pantalla.
- *  - Si el color dinámico está apagado (o el sistema es anterior), se usa una
- *    paleta tonal propia derivada de un azul cálido.
+ *  - En Android 12+ se usa, de entrada, la paleta dinámica del fondo de pantalla.
+ *  - En Ajustes se puede elegir una fija, armada desde un matiz (antes de Android 12, «Azul»
+ *    es la de entrada).
  *  - Formas redondeadas y roles M3 (surfaceContainer, inverseSurface, etc.).
  */
-
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF2E5AAC),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFDCE5FF),
-    onPrimaryContainer = Color(0xFF0C2E68),
-    inversePrimary = Color(0xFFB3C8FF),
-    secondary = Color(0xFF7A5732),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFF3E2CE),
-    onSecondaryContainer = Color(0xFF2C1D0B),
-    tertiary = Color(0xFF4F6351),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFD2E8D3),
-    onTertiaryContainer = Color(0xFF0C1F12),
-    background = Color(0xFFFAF7F2),
-    onBackground = Color(0xFF1B1B1F),
-    surface = Color(0xFFFAF7F2),
-    onSurface = Color(0xFF1B1B1F),
-    surfaceVariant = Color(0xFFEDE7DE),
-    onSurfaceVariant = Color(0xFF4A4741),
-    surfaceTint = Color(0xFF2E5AAC),
-    inverseSurface = Color(0xFF303034),
-    inverseOnSurface = Color(0xFFF3F0EA),
-    surfaceDim = Color(0xFFDAD6CE),
-    surfaceBright = Color(0xFFFAF7F2),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF7F3EC),
-    surfaceContainer = Color(0xFFF1ECE4),
-    surfaceContainerHigh = Color(0xFFEAE5DC),
-    surfaceContainerHighest = Color(0xFFE4DED4),
-    outline = Color(0xFFBDB6AC),
-    outlineVariant = Color(0xFFDDD6CB),
-    scrim = Color(0xFF000000),
-    error = Color(0xFFB3261E),
-    onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFF9DEDC),
-    onErrorContainer = Color(0xFF410E0B)
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFFB3C8FF),
-    onPrimary = Color(0xFF0B2C61),
-    primaryContainer = Color(0xFF26437A),
-    onPrimaryContainer = Color(0xFFDCE5FF),
-    inversePrimary = Color(0xFF2E5AAC),
-    secondary = Color(0xFFE0C29F),
-    onSecondary = Color(0xFF422C12),
-    secondaryContainer = Color(0xFF5C4326),
-    onSecondaryContainer = Color(0xFFF3E2CE),
-    tertiary = Color(0xFFB6CCB8),
-    onTertiary = Color(0xFF223527),
-    tertiaryContainer = Color(0xFF374B3B),
-    onTertiaryContainer = Color(0xFFD2E8D3),
-    background = Color(0xFF14130F),
-    onBackground = Color(0xFFE7E2D9),
-    surface = Color(0xFF1B1A16),
-    onSurface = Color(0xFFE7E2D9),
-    surfaceVariant = Color(0xFF2A2822),
-    onSurfaceVariant = Color(0xFFD5CFC4),
-    surfaceTint = Color(0xFFB3C8FF),
-    inverseSurface = Color(0xFFE7E2D9),
-    inverseOnSurface = Color(0xFF303034),
-    surfaceDim = Color(0xFF14130F),
-    surfaceBright = Color(0xFF3A3832),
-    surfaceContainerLowest = Color(0xFF0E0D0A),
-    surfaceContainerLow = Color(0xFF1B1A16),
-    surfaceContainer = Color(0xFF1F1E19),
-    surfaceContainerHigh = Color(0xFF2A2822),
-    surfaceContainerHighest = Color(0xFF35332C),
-    outline = Color(0xFF5A554C),
-    outlineVariant = Color(0xFF3A372F),
-    scrim = Color(0xFF000000),
-    error = Color(0xFFF2B8B5),
-    onError = Color(0xFF601410),
-    errorContainer = Color(0xFF8C1D18),
-    onErrorContainer = Color(0xFFF9DEDC)
-)
 
 private val NotedShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
@@ -108,23 +35,59 @@ private val NotedShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+/** Un color por su tono (0 negro, 100 blanco), matiz e intensidad, en CIELAB. */
+private fun tone(tone: Int, hue: Float, chroma: Float): Color {
+    val angle = Math.toRadians(hue.toDouble())
+    return Color(
+        tone.toFloat(), (chroma * cos(angle)).toFloat(), (chroma * sin(angle)).toFloat(),
+        colorSpace = ColorSpaces.CieLab
+    ).convert(ColorSpaces.Srgb)
+}
+
+/**
+ * Una paleta completa a partir de un matiz, con los tonos de Material 3: el contraste sale de la
+ * diferencia de tono, así que vale para cualquier matiz. [strength] en 0 da grises.
+ */
+internal fun tonalScheme(hue: Float, strength: Float, dark: Boolean): ColorScheme {
+    fun p(light: Int, night: Int) = tone(if (dark) night else light, hue, 40f * strength)
+    fun s(light: Int, night: Int) = tone(if (dark) night else light, hue, 14f * strength)
+    fun t(light: Int, night: Int) = tone(if (dark) night else light, hue + 60f, 22f * strength)
+    fun n(light: Int, night: Int) = tone(if (dark) night else light, hue, 3f * strength)
+    fun v(light: Int, night: Int) = tone(if (dark) night else light, hue, 7f * strength)
+    return (if (dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = p(40, 80), onPrimary = p(100, 20),
+        primaryContainer = p(90, 30), onPrimaryContainer = p(10, 90), inversePrimary = p(80, 40),
+        secondary = s(40, 80), onSecondary = s(100, 20),
+        secondaryContainer = s(90, 30), onSecondaryContainer = s(10, 90),
+        tertiary = t(40, 80), onTertiary = t(100, 20),
+        tertiaryContainer = t(90, 30), onTertiaryContainer = t(10, 90),
+        background = n(98, 6), onBackground = n(10, 90), surface = n(98, 6), onSurface = n(10, 90),
+        surfaceVariant = v(90, 30), onSurfaceVariant = v(30, 80), surfaceTint = p(40, 80),
+        inverseSurface = n(20, 90), inverseOnSurface = n(95, 20),
+        surfaceDim = n(87, 6), surfaceBright = n(98, 24),
+        surfaceContainerLowest = n(100, 4), surfaceContainerLow = n(96, 10), surfaceContainer = n(94, 12),
+        surfaceContainerHigh = n(92, 17), surfaceContainerHighest = n(90, 22),
+        outline = v(50, 60), outlineVariant = v(80, 30)
+    )
+}
+
+/** Los colores de una paleta en el modo actual. */
 @Composable
-fun NotedTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
-) {
+fun paletteScheme(palette: ThemePalette): ColorScheme {
+    val dark = isSystemInDarkTheme()
     val context = LocalContext.current
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-
-        darkTheme -> DarkColors
-        else -> LightColors
+    return if (palette == ThemePalette.Wallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else {
+        remember(palette, dark) { tonalScheme(palette.hue, palette.chroma, dark) }
     }
+}
 
+/** El tema elegido en Ajustes. El modo claro u oscuro llega por la configuración ([Appearance]). */
+@Composable
+fun NotedTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = paletteScheme(Appearance.palette),
         shapes = NotedShapes,
         content = content
     )

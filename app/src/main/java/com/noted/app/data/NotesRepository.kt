@@ -314,13 +314,16 @@ class NotesRepository internal constructor(
         val note = Note(
             id = usable ?: UUID.randomUUID().toString(),
             notebook = notebook,
-            sortOrder = (_notes.value.minOfOrNull { it.sortOrder } ?: 0L) - 1L
+            sortOrder = topSortOrder()
         )
         _notes.update { (it + note).sortedWith(ORDER) }
         if (fresh) freshIds.add(note.id)
         scheduleSave()
         return note
     }
+
+    /** El orden de una nota que entra arriba de todas. */
+    private fun topSortOrder(): Long = (_notes.value.minOfOrNull { it.sortOrder } ?: 0L) - 1L
 
     fun upsert(note: Note) {
         val clean = note.withDerived()
@@ -447,13 +450,17 @@ class NotesRepository internal constructor(
     }
 
     /**
-     * Mueve la nota al cuaderno. A uno que está en la papelera no se puede, ni con otras
-     * mayúsculas (como en [createNotebook]): devuelve false.
+     * Mueve la nota al cuaderno, y queda primera ahí, como una nueva ([sortOrder] es para
+     * devolverla a su lugar al deshacer). A uno que está en la papelera no se puede, ni con
+     * otras mayúsculas (como en [createNotebook]): devuelve false.
      */
-    fun setNotebook(noteId: String, notebook: String?): Boolean {
+    fun setNotebook(noteId: String, notebook: String?, sortOrder: Long? = null): Boolean {
         val name = notebook?.trim()?.takeIf { it.isNotBlank() }
         if (name != null && _notebooksTrashed.value.any { it.equals(name, ignoreCase = true) }) return false
-        update(noteId) { it.copy(notebook = name) }
+        update(noteId) {
+            if (it.notebook == name) it
+            else it.copy(notebook = name, sortOrder = sortOrder ?: topSortOrder())
+        }
         return true
     }
 

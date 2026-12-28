@@ -14,8 +14,6 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.FileProvider
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Locale
 
 fun humanSize(bytes: Long): String {
@@ -25,18 +23,6 @@ fun humanSize(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024) return String.format(Locale.getDefault(), "%.1f MB", mb)
     return String.format(Locale.getDefault(), "%.2f GB", mb / 1024.0)
-}
-
-fun formatDate(millis: Long): String {
-    val now = Calendar.getInstance()
-    val then = Calendar.getInstance().apply { timeInMillis = millis }
-    val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(then.time)
-    val sameYear = now.get(Calendar.YEAR) == then.get(Calendar.YEAR)
-    if (sameYear && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)) return "Hoy $time"
-    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-    if (sameYear && yesterday.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)) return "Ayer $time"
-    val pattern = if (sameYear) "d MMM" else "d MMM yyyy"
-    return SimpleDateFormat(pattern, Locale.getDefault()).format(then.time)
 }
 
 fun sanitizeFileName(name: String): String {
@@ -117,10 +103,3 @@ fun copyFileTo(context: Context, file: File, target: android.net.Uri): Boolean =
         file.inputStream().use { it.copyTo(out) }
     }
 }.isSuccess
-
-fun shareText(context: Context, text: String, subject: String) {
-    val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
-        .putExtra(Intent.EXTRA_SUBJECT, subject)
-        .putExtra(Intent.EXTRA_TEXT, text)
-    context.startActivity(Intent.createChooser(intent, "Compartir nota"))
-}

@@ -66,7 +66,7 @@ Todo queda en el almacenamiento privado de la app:
 - `files/attachments/<noteId>/`: adjuntos, sin límite de tamaño.
 - `files/covers/`, `files/bookmarks/` y `files/icons/`: portadas, tarjetas e íconos.
 
-No hay sincronización a propósito. Para respaldar, usá **Exportar**.
+No hay sincronización a propósito. Para respaldar, usá **Ajustes** → **Exportar**.
 
 ## Compilar
 
@@ -85,7 +85,7 @@ compila sin firmar.
 
 ## Importar notas
 
-Menú lateral → **Importar export de Markdown** → elegí la carpeta. Lee `.md`,
+Menú lateral → **Ajustes** → **Importar export de Markdown** → elegí la carpeta. Lee `.md`,
 `.markdown` y `.txt`; cada subcarpeta es un cuaderno, y los enlaces a archivos se
 resuelven por ruta o por nombre.
 

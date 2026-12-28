@@ -1,5 +1,6 @@
 package com.noted.app
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.noted.app.ui.Appearance
 import com.noted.app.ui.FeedbackLinks
 import com.noted.app.ui.NotedTheme
 
@@ -42,6 +44,11 @@ import com.noted.app.ui.NotedTheme
  * (reportar un fallo y pedir una función), que se abren en el navegador.
  */
 class AboutActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        Appearance.overrideMode(this, newBase)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,7 +119,7 @@ private fun AboutScreen(
 }
 
 @Composable
-private fun AboutRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+internal fun AboutRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

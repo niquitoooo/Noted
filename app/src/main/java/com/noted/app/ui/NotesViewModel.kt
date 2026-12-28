@@ -316,7 +316,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setNotebook(noteId: String, notebook: String?) {
-        val before = repository.findNote(noteId)?.notebook
+        val before = repository.findNote(noteId)
         if (!repository.setNotebook(noteId, notebook)) {
             // El nombre como está en la papelera, aunque se haya escrito con otras mayúsculas.
             val name = repository.notebooksTrashed.value.firstOrNull { it.equals(notebook?.trim(), ignoreCase = true) }
@@ -327,7 +327,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         // «Movida a» + ícono y nombre del cuaderno (o de «Notas»); «Deshacer» la devuelve adonde estaba.
         emit(
             "Movida a",
-            undo = { repository.setNotebook(noteId, before) },
+            undo = { repository.setNotebook(noteId, before?.notebook, before?.sortOrder) },
             place = notebook?.trim()?.takeIf { it.isNotEmpty() } ?: NOTAS_PLACE
         )
     }

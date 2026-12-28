@@ -18,7 +18,6 @@ import com.noted.app.data.html.appendSection
 import com.noted.app.data.html.divBlockOf
 import com.noted.app.data.html.finishSection
 import com.noted.app.data.html.noteLinkTitle
-import com.noted.app.ui.rich.DIVIDER_CHAR
 import com.noted.app.ui.rich.RichHtml
 import com.noted.app.ui.rich.RichText
 import org.jsoup.Jsoup
@@ -80,41 +79,6 @@ internal object HtmlBlocks {
         val writer = Writer(blocks, attachments.associateBy { it.id }, bookmarks.associateBy { it.id }, noteTitles)
         writer.write(blocks.filter { it.parentKey == null }.withoutAutoSlots(leading = true), document.body())
         return HtmlSanitizer.clean(document.body().html())
-    }
-
-    /**
-     * El texto plano para compartir, renglón por renglón y sin viñetas ni símbolos: un adjunto
-     * es `📎 nombre`, una nota su título, una tarjeta su dirección, un ítem de checklist su
-     * texto y un desplegable `▸ título` con su contenido debajo.
-     */
-    fun shareText(
-        blocks: List<EditorBlock>,
-        attachments: List<Attachment>,
-        bookmarks: List<Bookmark>,
-        noteTitles: Map<String, String>,
-    ): String {
-        val known = attachments.associateBy { it.id }
-        val knownBookmarks = bookmarks.associateBy { it.id }
-        val children = blocks.filter { it.parentKey != null }.groupBy { it.parentKey!! }
-        val lines = ArrayList<String>()
-        fun share(list: List<EditorBlock>) {
-            for (block in list) {
-                when (block) {
-                    is EditorBlock.Text -> lines.add(block.value.plain.replace(DIVIDER_CHAR.toString(), ""))
-                    is EditorBlock.Media -> known[block.attachmentId]?.let { lines.add("📎 ${it.name}") }
-                    is EditorBlock.Bookmark -> knownBookmarks[block.bookmarkId]?.let { lines.add(it.url) }
-                    is EditorBlock.NoteLink -> lines.add(noteTitle(noteTitles[block.noteId]))
-                    // Un renglón por ítem, en el orden guardado.
-                    is EditorBlock.Checklist -> block.items.mapTo(lines) { it.value.plain }
-                    is EditorBlock.Toggle -> {
-                        lines.add("▸ " + toggleTitle(block.title))
-                        share(children[block.key].orEmpty().withoutAutoSlots(leading = false))
-                    }
-                }
-            }
-        }
-        share(blocks.filter { it.parentKey == null }.withoutAutoSlots(leading = true))
-        return lines.joinToString("\n")
     }
 
     // ---- leer ----
@@ -244,8 +208,6 @@ internal object HtmlBlocks {
             }
         }
     }
-
-    private fun noteTitle(title: String?): String = title.orEmpty().replace("\n", " ").ifBlank { "Sin título" }
 
     private fun toggleTitle(title: String): String = title.replace("\n", " ").ifBlank { "Desplegable" }
 }

@@ -34,6 +34,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface Route {
     data object List : Route
+    data object Settings : Route
     /** [parents]: notas desde las que se entró a esta, para volver de a una. */
     data class Editor(
         val noteId: String,
@@ -55,6 +56,7 @@ private val RouteSaver = Saver<Route, ArrayList<String>>(
     save = { route ->
         when (route) {
             Route.List -> arrayListOf("list")
+            Route.Settings -> arrayListOf("settings")
             is Route.Editor -> arrayListOf("editor", route.noteId, route.parents.joinToString("\n"))
             is Route.Viewer -> arrayListOf(
                 "viewer",
@@ -68,6 +70,7 @@ private val RouteSaver = Saver<Route, ArrayList<String>>(
     restore = { saved ->
         fun ids(value: String) = value.split("\n").filter { it.isNotEmpty() }
         when (saved.firstOrNull()) {
+            "settings" -> Route.Settings
             "editor" -> Route.Editor(saved[1], ids(saved[2]))
             "viewer" -> Route.Viewer(
                 noteId = saved[1],
@@ -121,8 +124,11 @@ fun NotedApp(vm: NotesViewModel) {
                 vm = vm,
                 notes = notes,
                 snackbar = snackbar,
-                onOpenNote = { route = Route.Editor(it) }
+                onOpenNote = { route = Route.Editor(it) },
+                onOpenSettings = { route = Route.Settings }
             )
+
+            Route.Settings -> SettingsScreen(vm, snackbar, onBack = { route = Route.List })
 
             is Route.Editor -> {
                 val note = notes.firstOrNull { it.id == current.noteId }

@@ -1,12 +1,12 @@
 package com.noted.app.ui
 
 import android.app.Activity
-import android.content.Intent
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
@@ -37,14 +38,13 @@ import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.ViewHeadline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EmojiSymbols
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Label
@@ -56,7 +56,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -83,6 +82,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarState
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -99,13 +100,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,7 +124,6 @@ import com.noted.app.data.nestedNoteIds
 import com.noted.app.data.hiddenWithTrashedNotebooks
 import com.noted.app.ui.emoji.EmojiPickerSheet
 import com.noted.app.util.excerpt
-import com.noted.app.util.formatDate
 import com.noted.app.util.humanSize
 import com.noted.app.util.typeLabel
 import kotlinx.coroutines.delay
@@ -126,11 +131,16 @@ import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableColumn
 import androidx.compose.runtime.key
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.semantics.Role
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -143,7 +153,8 @@ fun NotesListScreen(
     vm: NotesViewModel,
     notes: List<Note>,
     snackbar: SnackbarHostState,
-    onOpenNote: (String) -> Unit
+    onOpenNote: (String) -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -163,9 +174,12 @@ fun NotesListScreen(
     var searchScope by remember { mutableStateOf(defaultSearchScope(filter)) }
     // Con la búsqueda abierta, «atrás» la cierra en vez de salir de la app (con el menú
     // lateral abierto, primero se cierra el menú).
-    BackHandler(enabled = searchVisible && !drawerState.isOpen) {
+    fun closeSearch() {
         searchVisible = false
         vm.query = ""
+    }
+    BackHandler(enabled = searchVisible && !drawerState.isOpen) {
+        closeSearch()
     }
     // Sin nada abierto: desde un cuaderno (o Fijadas, Papelera, una etiqueta), «atrás»
     // vuelve a «Notas»; en «Notas», el primero avisa y el segundo (antes de 1 s) sale.
@@ -194,6 +208,11 @@ fun NotesListScreen(
     LaunchedEffect(filter) { searchScope = defaultSearchScope(filter) }
     var searchFocusRequest by remember { mutableIntStateOf(0) }
     val searchFocus = remember { FocusRequester() }
+    fun openSearch() {
+        searchVisible = true
+        searchScope = defaultSearchScope(filter)
+        searchFocusRequest++
+    }
     var menuOpen by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<Note?>(null) }
     var notebookTarget by remember { mutableStateOf<Note?>(null) }
@@ -215,30 +234,6 @@ fun NotesListScreen(
         if (uri != null && noteId != null) vm.setIconFromUri(noteId, uri)
     }
 
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            vm.importNotesTree(uri)
-        }
-    }
-
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-            }
-            vm.exportAllTo(uri)
-        }
-    }
-
     val trashedNotebooks by vm.notebooksTrashed.collectAsState()
     // Las notas de un cuaderno en la papelera, y las que están adentro de ellas, se van con él.
     val hiddenIds = remember(notes, trashedNotebooks) { hiddenWithTrashedNotebooks(notes, trashedNotebooks) }
@@ -248,16 +243,9 @@ fun NotesListScreen(
     // Las notas que están dentro de otra se ven solo desde esa nota en "Notas".
     // Al buscar, en la papelera y en los demás filtros se muestran igual.
     val nestedIds = remember(notes) { nestedNoteIds(notes) }
-    // Lo que cuenta el menú lateral es lo que se ve en "Notas": las que no tienen cuaderno.
-    val listedCount = remember(activeNotes, nestedIds) {
-        activeNotes.count { it.id !in nestedIds && placeOf(it) == NOTAS_PLACE }
-    }
     // El encabezado del menú cuenta todas las notas, de cualquier cuaderno.
     val totalCount = remember(activeNotes, nestedIds) { activeNotes.count { it.id !in nestedIds } }
     val trashedIds = remember(notes) { notes.filter { it.trashed }.map { it.id }.toSet() }
-    val trashCount = remember(notes, trashedIds, trashedNotebooks) {
-        notes.count { it.trashed && it.trashedWith !in trashedIds } + trashedNotebooks.size
-    }
     // Los cuadernos existen aunque estén vacíos: los guardados más los que tienen notas.
     val notebookOrder by vm.notebookOrder.collectAsState()
     val notebooks = remember(notes, notebookIcons, notebookOrder, trashedNotebooks) {
@@ -279,9 +267,7 @@ fun NotesListScreen(
     val drawerColors = NavigationDrawerItemDefaults.colors(
         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
         selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        selectedBadgeColor = MaterialTheme.colorScheme.primary,
-        unselectedBadgeColor = MaterialTheme.colorScheme.surfaceVariant
+        selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
     )
 
     val search by vm.search.collectAsState()
@@ -527,7 +513,7 @@ fun NotesListScreen(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                drawerContainerColor = MaterialTheme.colorScheme.background,
                 modifier = Modifier.width(300.dp)
             ) {
               // Con muchos cuadernos, o en apaisado, el menú no entra: se desplaza. Ocupa todo el
@@ -547,14 +533,11 @@ fun NotesListScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-
                 NavigationDrawerItem(
                     label = { Text("Notas") },
                     icon = { Icon(Icons.Filled.Notes, contentDescription = null) },
                     selected = filter == NoteFilter.All,
                     onClick = { chooseFilter(NoteFilter.All) },
-                    badge = { Text("$listedCount") },
                     colors = drawerColors,
                     modifier = Modifier.padding(horizontal = 10.dp)
                 )
@@ -571,24 +554,12 @@ fun NotesListScreen(
                     icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                     selected = filter == NoteFilter.Trash,
                     onClick = { chooseFilter(NoteFilter.Trash) },
-                    badge = { Text("$trashCount") },
                     colors = drawerColors,
                     modifier = Modifier.padding(horizontal = 10.dp)
                 )
 
                 run {
-                    // «CUADERNOS» con su ＋ para crear uno; sin cuadernos, también una fila que lo dice.
-                    NotebooksHeader(onAdd = { creatingNotebook = true })
-                    if (notebooks.isEmpty()) {
-                        NavigationDrawerItem(
-                            label = { Text("Nuevo cuaderno") },
-                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                            selected = false,
-                            onClick = { creatingNotebook = true },
-                            colors = drawerColors,
-                            modifier = Modifier.padding(horizontal = 10.dp)
-                        )
-                    }
+                    SectionTitle("CUADERNOS")
                     // Mantener apretado un cuaderno y arrastrarlo cambia su lugar en el menú.
                     ReorderableColumn(
                         list = notebookDrag,
@@ -639,6 +610,14 @@ fun NotesListScreen(
                         )
                       }
                     }
+                    NavigationDrawerItem(
+                        label = { Text("Nuevo cuaderno") },
+                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                        selected = false,
+                        onClick = { creatingNotebook = true },
+                        colors = drawerColors,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    )
                 }
 
                 if (tags.isNotEmpty()) {
@@ -659,36 +638,10 @@ fun NotesListScreen(
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
 
                 NavigationDrawerItem(
-                    label = { Text("Exportar todo a Markdown") },
-                    icon = { Icon(Icons.Filled.Upload, contentDescription = null) },
+                    label = { Text("Ajustes") },
+                    icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
                     selected = false,
-                    onClick = {
-                        scope.launch { drawerState.close() }
-                        exportLauncher.launch(null)
-                    },
-                    colors = drawerColors,
-                    modifier = Modifier.padding(horizontal = 10.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text("Importar export de Markdown") },
-                    icon = { Icon(Icons.Filled.Download, contentDescription = null) },
-                    selected = false,
-                    onClick = {
-                        scope.launch { drawerState.close() }
-                        importLauncher.launch(null)
-                    },
-                    colors = drawerColors,
-                    modifier = Modifier.padding(horizontal = 10.dp)
-                )
-                // Versión, código y formularios para reportar fallos o pedir funciones.
-                NavigationDrawerItem(
-                    label = { Text("Acerca de Noted") },
-                    icon = { Icon(Icons.Outlined.Info, contentDescription = null) },
-                    selected = false,
-                    onClick = {
-                        scope.launch { drawerState.close() }
-                        context.startActivity(android.content.Intent(context, com.noted.app.AboutActivity::class.java))
-                    },
+                    onClick = onOpenSettings,
                     colors = drawerColors,
                     modifier = Modifier.padding(horizontal = 10.dp)
                 )
@@ -697,16 +650,48 @@ fun NotesListScreen(
             }
         }
     ) {
+        // Como en Keep: la barra se esconde al bajar y vuelve apenas se sube. Buscando queda fija,
+        // y si las notas entran en la pantalla no tiene por qué esconderse.
+        val barState = rememberTopAppBarState()
+        val barBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(
+            state = barState,
+            canScroll = {
+                val list: ScrollableState = if (asCards) cardsState else lazyListState
+                !searchVisible &&
+                    (barState.heightOffset < 0f || list.canScrollForward || list.canScrollBackward)
+            }
+        )
+        // Al cambiar de lugar, buscar o quedarse sin notas (nada que deslizar), vuelve entera.
+        LaunchedEffect(filter, searchVisible, visibleNotes.isEmpty()) { barState.heightOffset = 0f }
         Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
+            modifier = Modifier.nestedScroll(barBehavior.nestedScrollConnection),
+            // Como en Keep: el fondo es más claro que las notas en oscuro, y al revés en claro.
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             // La app va de borde a borde: el teclado no achica la ventana, así que
             // la lista y el botón «+» se corren solos por encima de él.
             contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.ime),
             snackbarHost = { SnackbarHost(snackbar) { AppSnackbar(it, notebookIcons, vm::notebookIconFile) } },
             topBar = {
-                TopAppBar(
+                // En «Notas» la barra de búsqueda está siempre; en un cuaderno, Fijadas o la
+                // Papelera va el título, y la barra aparece al buscar.
+                if (filter == NoteFilter.All || searchVisible) {
+                    SearchPill(
+                        barState = barState,
+                        active = searchVisible,
+                        query = query,
+                        focus = searchFocus,
+                        focusRequest = searchFocusRequest,
+                        onOpen = ::openSearch,
+                        onClose = ::closeSearch,
+                        onQueryChange = { vm.query = it },
+                        onMenu = { scope.launch { drawerState.open() } },
+                        trailing = { ViewButton(vm) }
+                    )
+                } else TopAppBar(
+                    scrollBehavior = barBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
                     ),
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
@@ -729,22 +714,11 @@ fun NotesListScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = {
-                            searchVisible = !searchVisible
-                            searchScope = defaultSearchScope(filter)
-                            if (!searchVisible) vm.query = "" else searchFocusRequest++
-                        }) {
+                        IconButton(onClick = ::openSearch) {
                             Icon(Icons.Filled.Search, contentDescription = "Buscar")
                         }
-                        // Como en Keep: el ícono es el de la vista a la que se pasa.
-                        IconButton(onClick = vm::nextNotesView) {
-                            when (vm.notesView.next) {
-                                NotesView.Grid -> Icon(Icons.Outlined.GridView, "Ver en cuadrícula")
-                                NotesView.Cards -> Icon(Icons.Outlined.ViewAgenda, "Ver en lista")
-                                NotesView.Compact -> Icon(Icons.Outlined.ViewHeadline, "Ver en lista compacta")
-                            }
-                        }
-                        // Exportar e importar están solo en el menú lateral: el ⋮ queda
+                        ViewButton(vm)
+                        // Exportar e importar están en Ajustes: el ⋮ queda
                         // para la papelera («Vaciar papelera»).
                         if (filter == NoteFilter.Trash) {
                             Box {
@@ -771,49 +745,27 @@ fun NotesListScreen(
                     onClick = {
                         vm.createNote(notebook = (filter as? NoteFilter.Notebook)?.name)
                     },
+                    // El tamaño y la altura del de Keep.
+                    modifier = Modifier.padding(bottom = 24.dp).size(80.dp),
+                    shape = RoundedCornerShape(20.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Nueva nota")
+                    Icon(Icons.Filled.Add, contentDescription = "Nueva nota", modifier = Modifier.size(36.dp))
                 }
             }
         ) { padding ->
             PageColumn(Modifier.padding(padding)) {
-                if (searchVisible) {
-                    // Al tocar la lupa se puede escribir enseguida. Al volver de una
-                    // nota con la búsqueda abierta no se enfoca (no salta el teclado).
-                    LaunchedEffect(searchFocusRequest) {
-                        if (searchFocusRequest > 0) searchFocus.requestFocus()
-                    }
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { vm.query = it },
-                        singleLine = true,
-                        placeholder = { Text("Buscar en título y contenido…") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                IconButton(onClick = { vm.query = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Limpiar")
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .focusRequester(searchFocus)
+                if (searchVisible && filter != NoteFilter.Trash) {
+                    SearchScopeBar(
+                        filter = filter,
+                        scope = searchScope,
+                        notebooks = notebooks,
+                        icons = notebookIcons,
+                        iconFile = vm::notebookIconFile,
+                        onChange = { searchScope = it },
+                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                     )
-                    if (filter != NoteFilter.Trash) {
-                        SearchScopeBar(
-                            filter = filter,
-                            scope = searchScope,
-                            notebooks = notebooks,
-                            icons = notebookIcons,
-                            iconFile = vm::notebookIconFile,
-                            onChange = { searchScope = it },
-                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
-                        )
-                    }
                 }
 
                 // En la papelera, los cuadernos borrados van antes que las notas, en cualquier vista.
@@ -841,7 +793,7 @@ fun NotesListScreen(
                         LazyVerticalStaggeredGrid(
                             columns = if (inGrid) StaggeredGridCells.Adaptive(140.dp) else StaggeredGridCells.Fixed(1),
                             state = cardsState,
-                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 144.dp),
                             verticalItemSpacing = 8.dp,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -893,7 +845,7 @@ fun NotesListScreen(
                     } else {
                         LazyColumn(
                             state = lazyListState,
-                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 144.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             if (filter == NoteFilter.Trash && trashNotebooks.isNotEmpty()) {
@@ -1069,30 +1021,6 @@ private fun ListSectionTitle(text: String) {
     )
 }
 
-/** «CUADERNOS» con un ＋ a la derecha para crear un cuaderno. */
-@Composable
-private fun NotebooksHeader(onAdd: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(start = 28.dp, top = 8.dp, end = 14.dp)
-    ) {
-        Text(
-            text = "CUADERNOS",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f)
-        )
-        IconButton(onClick = onAdd, modifier = Modifier.size(40.dp)) {
-            Icon(
-                Icons.Filled.Add,
-                contentDescription = "Nuevo cuaderno",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
 @Composable
 private fun SectionTitle(text: String) {
     Text(
@@ -1121,7 +1049,8 @@ private fun NoteCard(
 ) {
     Card(
         onClick = onOpen,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         shape = RoundedCornerShape(14.dp),
         modifier = modifier.fillMaxWidth()
@@ -1255,7 +1184,8 @@ private fun NotePreviewCard(
     }
     Card(
         onClick = onOpen,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         shape = RoundedCornerShape(14.dp),
         modifier = modifier.fillMaxWidth()
@@ -1454,7 +1384,8 @@ private fun TrashNotebookCard(
             .fillMaxWidth()
             .clickable(onClick = onOpen),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
             modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
@@ -1518,3 +1449,106 @@ private fun plural(count: Int, one: String, many: String): String =
 
 /** Tiempo para el segundo «atrás» que sale de la app. */
 private const val EXIT_WINDOW_MS = 1000L
+
+/** El botón de vista. Como en Keep: el ícono es el de la vista a la que se pasa. */
+@Composable
+private fun ViewButton(vm: NotesViewModel) {
+    IconButton(onClick = vm::nextNotesView) {
+        when (vm.notesView.next) {
+            NotesView.Grid -> Icon(Icons.Outlined.GridView, "Ver en cuadrícula")
+            NotesView.Cards -> Icon(Icons.Outlined.ViewAgenda, "Ver en lista")
+            NotesView.Compact -> Icon(Icons.Outlined.ViewHeadline, "Ver en lista compacta")
+        }
+    }
+}
+
+/**
+ * La barra de búsqueda, en forma de píldora. Sin buscar es un botón, no un campo: así nada le da
+ * el foco (ni abre el teclado) al entrar a la app o al volver de una nota.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchPill(
+    barState: TopAppBarState,
+    active: Boolean,
+    query: String,
+    focus: FocusRequester,
+    focusRequest: Int,
+    onOpen: () -> Unit,
+    onClose: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onMenu: () -> Unit,
+    trailing: @Composable () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val textStyle = MaterialTheme.typography.bodyLarge
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+            .clipToBounds()
+            // Se va hacia arriba al deslizar, sin taparle el lugar a la barra de estado.
+            .layout { measurable, constraints ->
+                val bar = measurable.measure(constraints)
+                barState.heightOffsetLimit = -bar.height.toFloat()
+                val offset = barState.heightOffset.roundToInt()
+                layout(bar.width, bar.height + offset) { bar.place(0, offset) }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            Modifier
+                .widthIn(max = 900.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .height(56.dp)
+                .clip(CircleShape)
+                .background(colors.surfaceContainerHighest)
+                .then(if (active) Modifier else Modifier.clickable(onClickLabel = "Buscar", role = Role.Button, onClick = onOpen))
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (active) {
+                // Al tocar la barra se puede escribir enseguida. Al volver de una nota con la
+                // búsqueda abierta no se enfoca (no salta el teclado).
+                LaunchedEffect(focusRequest) {
+                    if (focusRequest > 0) focus.requestFocus()
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Cerrar la búsqueda")
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = textStyle.copy(color = colors.onSurface),
+                    cursorBrush = SolidColor(colors.primary),
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).focusRequester(focus),
+                    decorationBox = { field ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) {
+                                Text("Buscar en título y contenido…", style = textStyle, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            field()
+                        }
+                    }
+                )
+            } else {
+                IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, contentDescription = "Menú") }
+                Text(
+                    "Buscar en tus notas",
+                    style = textStyle,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) { Icon(Icons.Filled.Close, contentDescription = "Limpiar") }
+            } else {
+                trailing()
+            }
+        }
+    }
+}

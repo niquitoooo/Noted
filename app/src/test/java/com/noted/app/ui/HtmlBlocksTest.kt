@@ -198,25 +198,4 @@ class HtmlBlocksTest {
         // Si la nota ya no está, como hoy: "Sin título".
         assertEquals(html.replace("Vieja", "Sin título"), save(blocks, emptyMap()))
     }
-
-    @Test
-    fun shareTextHasNoMarkers() {
-        val markdown = listOf(
-            "- [ ] leche",
-            "**b**",
-            "[foto.jpg](noted://att/p1)",
-            "<!-- noted:bookmark b1 -->",
-            "[Mate [rico］](https://x.com/a(b）)",
-            "[x](noted://note/n7)",
-            "<details open>",
-            "<summary>T</summary>",
-            "adentro",
-            "</details>",
-        ).joinToString("\n")
-        val blocks = parse(NoteMarkdown.toHtml(markdown, attachments, bookmarks), attachments = listOf(photo))
-        assertEquals(
-            "leche\nb\n📎 foto.jpg\nhttps://x.com/a(b)\nReceta [de] (mamá)\n▸ T\nadentro",
-            HtmlBlocks.shareText(blocks, listOf(photo), bookmarks, titles),
-        )
-    }
 }
