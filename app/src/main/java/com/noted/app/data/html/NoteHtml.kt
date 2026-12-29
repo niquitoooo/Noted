@@ -164,6 +164,11 @@ object NoteHtml {
                 node.childNodes().all { isBlankText(it) || (it is Element && it.normalName() == "br") })
     }
 
+    /** Como [isBlank], y además puede tener viñetas, casillas, títulos, citas o código sin texto. */
+    fun hasNothingWritten(html: String): Boolean = body(html).let {
+        it.text().isBlank() && it.selectFirst("img, a, hr, .${NoteMarkdown.SECTION}") == null
+    }
+
     private fun isBlankText(node: Node): Boolean = node is TextNode && node.isBlank
 
     private fun body(html: String): Element {

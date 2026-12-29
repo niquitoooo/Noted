@@ -605,12 +605,12 @@ class NotesRepository internal constructor(
     fun isFreshAndBlank(noteId: String): Boolean {
         if (noteId !in freshIds || busyNotes.containsKey(noteId)) return false
         val note = findNote(noteId) ?: return false
-        return !note.trashed && note.title.isBlank() && NoteHtml.isBlank(note.body) && note.icon == null
+        return !note.trashed && note.title.isBlank() && NoteHtml.hasNothingWritten(note.body) && note.icon == null
     }
 
-    /** Sin título, texto, adjuntos, enlaces ni ícono. */
+    /** Sin título, texto, adjuntos, enlaces ni ícono; una viñeta o casilla sin texto no cuenta. */
     private fun isEmpty(note: Note): Boolean =
-        note.title.isBlank() && NoteHtml.isBlank(note.body) &&
+        note.title.isBlank() && NoteHtml.hasNothingWritten(note.body) &&
             note.attachments.isEmpty() && note.bookmarks.isEmpty() && note.icon == null
 
     /**
@@ -1273,7 +1273,7 @@ class NotesRepository internal constructor(
 
     /**
      * Guarda en Room lo que cambió desde el último guardado. Si cambió el cuerpo, el anterior
-     * va al historial y sube `revision`. La nota nueva que sigue vacía no se guarda,
+     * va al historial y sube `revision`. La nota nueva vacía no se guarda (y si lo escrito se borró, se saca),
      * salvo que ya esté dentro de otra nota.
      */
     private suspend fun saveChanges() {
@@ -1288,7 +1288,7 @@ class NotesRepository internal constructor(
         val linked = current.flatMapTo(HashSet()) { holder -> holder.noteLinkIds.filter { it != holder.id } }
         for (note in current) {
             val before = lastPersisted[note.id]
-            if (before == null && note.id in freshIds && isEmpty(note) && note.id !in linked) continue
+            if (note.id in freshIds && isEmpty(note) && note.id !in linked) continue
             val bodyChanged = before != null && before.body != note.body
             val revision = when {
                 before == null -> note.revision

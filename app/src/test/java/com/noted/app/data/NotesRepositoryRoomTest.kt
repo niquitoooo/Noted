@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
+import com.noted.app.data.html.withDerived
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -80,6 +81,14 @@ class NotesRepositoryRoomTest {
         assertEquals(setOf("n1"), rows().keys)
         assertTrue(prefs.getBoolean(HtmlMigration.FLAG, false))
         assertNull(repo.takePendingProblem())
+    }
+
+    @Test
+    fun untitledNoteShowsItsFirstLine() {
+        fun shown(title: String, body: String) = Note(title = title, body = body).withDerived().displayTitle
+        assertEquals("Comprar pan", shown("", "<div><br></div><div>Comprar pan</div><div>y leche</div>"))
+        assertEquals("Compras", shown("Compras", "<div>pan</div>"))
+        assertEquals("Sin título", shown(" ", "<div><br></div>"))
     }
 
     @Test
@@ -252,13 +261,41 @@ class NotesRepositoryRoomTest {
     }
 
     @Test
-    fun discardIfEmptyKeepsNoteWithEmptyCheckbox() {
+    fun discardIfEmptyDropsNoteWithOnlyEmptyFormats() {
+        val repo = repository()
+        for (body in listOf("- [ ] ", "- ", "## ", "> ")) {
+            val note = repo.createNote(fresh = true)
+            repo.update(note.id) { it.copy(body = html(body)) }
+            assertTrue(body, repo.discardIfEmpty(note.id))
+            assertNull(body, repo.findNote(note.id))
+        }
+        for (body in listOf("- [ ] pan", "---")) {
+            val note = repo.createNote(fresh = true)
+            repo.update(note.id) { it.copy(body = html(body)) }
+            assertFalse(body, repo.discardIfEmpty(note.id))
+        }
+        // Una nota que ya estaba, aunque se vacíe, no se descarta sola.
+        val old = repo.createNote()
+        assertFalse(repo.discardIfEmpty(old.id))
+        assertNotNull(repo.findNote(old.id))
+    }
+
+    @Test
+    fun freshNoteEmptiedAfterSavingIsRemovedFromRoom() {
         val repo = repository()
         val note = repo.createNote(fresh = true)
-        repo.update(note.id) { it.copy(body = html("- [ ] ")) }
+        repo.update(note.id) { it.copy(body = html("hola")) }
+        runBlocking { repo.flushAndWait() }
+        assertEquals(setOf(note.id), rows().keys)
 
-        assertFalse(repo.discardIfEmpty(note.id))
-        assertNotNull(repo.findNote(note.id))
+        repo.update(note.id) { it.copy(body = "<div><br></div>") }
+        runBlocking { repo.flushAndWait() }
+        assertEquals(emptySet<String>(), rows().keys)
+
+        // Sigue abierta: si se vuelve a escribir, se guarda.
+        repo.update(note.id) { it.copy(body = html("chau")) }
+        runBlocking { repo.flushAndWait() }
+        assertEquals("chau", rows().getValue(note.id).text)
     }
 
     @Test

@@ -79,7 +79,8 @@ data class Note(
     /** Zoom de la portada de imagen sobre lo justo para cubrir la franja (1 = sin zoom). */
     val coverScale: Float = 1f
 ) {
-    val displayTitle: String get() = title.ifBlank { "Sin título" }
+    /** El título o, sin título, el primer renglón de la nota. */
+    val displayTitle: String get() = title.ifBlank { summary.ifBlank { "Sin título" } }
 
     /** Lo que busca la lista: solo el título. */
     fun matchesSearch(query: String): Boolean = title.contains(query, ignoreCase = true)

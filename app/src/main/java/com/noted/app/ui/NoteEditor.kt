@@ -1193,13 +1193,7 @@ fun NoteEditorScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
                     }
                 },
-                title = {
-                    Text(
-                        text = "Nota",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
+                title = {},
                 actions = {
                     IconButton(onClick = { vm.togglePin(note.id) }) {
                         Icon(
@@ -1466,10 +1460,8 @@ fun NoteEditorScreen(
                                     if (title.isEmpty()) {
                                         Text(
                                             "Título",
-                                            style = MaterialTheme.typography.headlineSmall.copy(
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                         )
                                     }
                                     inner()
@@ -1501,10 +1493,7 @@ fun NoteEditorScreen(
                             }
                         }
 
-                        HorizontalDivider(
-                            modifier = Modifier.padding(top = 4.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
+                        Spacer(Modifier.height(8.dp))
                         }
 
                         // Mantener apretado un bloque (adjunto, enlace o nota) y
@@ -1536,8 +1525,13 @@ fun NoteEditorScreen(
                                 )
                             }
 
+                        // Nota vacía, sin siquiera una viñeta: el único texto muestra «Nota», como en Keep.
+                        val emptyNote = (blocks.singleOrNull() as? EditorBlock.Text)?.value?.text
+                            ?.let { it.isEmpty() && it.getSpans(0, 0, Any::class.java).isEmpty() } == true
+
                         @Composable
                         fun RenderBlock(block: EditorBlock) {
+                            val hint = if (emptyNote) "Nota" else null
                             val isDragging = draggingKey == block.key
                             val canDrag = when (block) {
                                 is EditorBlock.Media -> attachmentsById[block.attachmentId] != null
@@ -1563,6 +1557,7 @@ fun NoteEditorScreen(
                                 when (block) {
                                     is EditorBlock.Text -> TextBlockEditor(
                                         block = block,
+                                        hint = hint,
                                         focusRequested = focusRequestKey == block.key,
                                         onFocusRequestConsumed = { focusRequestKey = null },
                                         onFocus = {
@@ -1755,7 +1750,7 @@ fun NoteEditorScreen(
                             key(block.key) { RenderBlock(block) }
                         }
 
-                        val hintVisible = !imeVisible && !titleFocused && focusedKey == null
+                        val hintVisible = !imeVisible && !titleFocused && focusedKey == null && !emptyNote
                         Text(
                             text = "Toca para seguir escribiendo…",
                             style = MaterialTheme.typography.bodyLarge.copy(
@@ -2049,6 +2044,7 @@ fun NoteEditorScreen(
 @Composable
 private fun TextBlockEditor(
     block: EditorBlock.Text,
+    hint: String?,
     focusRequested: Boolean,
     onFocusRequestConsumed: () -> Unit,
     onFocus: () -> Unit,
@@ -2072,6 +2068,7 @@ private fun TextBlockEditor(
         onGeometry = onGeometry,
         onShortcut = onShortcut,
         isFirstInNote = isFirstInNote,
+        hint = hint,
     )
 }
 

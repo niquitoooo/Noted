@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.resolveAsTypeface
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.staticCompositionLocalOf
 import android.net.Uri
+import android.text.SpannableString
+import android.text.Spanned
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.AccessibilityDelegateCompat
@@ -51,7 +53,7 @@ val LocalReceiveMedia = staticCompositionLocalOf<((List<Uri>, () -> Unit) -> Uni
  *, lleva el cursor a la vista mientras se escribe, con 32 dp de margen arriba y abajo.
  * Con [item] es el texto de un ítem de checklist ([RichEditText.item]). [onShortcut] recibe los
  * atajos del editor ([RichEditText.onShortcut]). [isFirstInNote] dice si el bloque es lo
- * primero de la nota ([RichEditText.isFirstInNote]).
+ * primero de la nota ([RichEditText.isFirstInNote]). [hint] se ve mientras no hay texto.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -69,11 +71,13 @@ fun RichTextField(
     item: ItemCallbacks? = null,
     onShortcut: (EditorShortcut) -> Boolean = { false },
     isFirstInNote: () -> Boolean = { false },
+    hint: String? = null,
 ) {
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
     val field = remember { arrayOfNulls<RichEditText>(1) }
     var isFocused by remember { mutableStateOf(false) }
     var cursor by remember { mutableStateOf<Rect?>(null) }
+    val hintColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f).toArgb()
     val density = LocalDensity.current
     val cursorMargin = with(density) { 32.dp.toPx() }
     val ime = WindowInsets.ime
@@ -136,6 +140,13 @@ fun RichTextField(
             view.onShortcut = onShortcut
             view.onMedia = onMedia
             view.isFirstInNote = isFirstInNote
+            view.setHintTextColor(hintColor)
+            if (view.hint?.toString() != hint) {
+                // Con el interlineado del texto, así no salta al escribir la primera letra.
+                view.hint = hint?.let {
+                    SpannableString(it).apply { setSpan(LineHeightRender(style.lineHeightPx), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE) }
+                }
+            }
             view.setValue(value)
             onGeometry(view.geometry)
         },
