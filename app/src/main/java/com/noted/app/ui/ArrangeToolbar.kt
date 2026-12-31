@@ -1,6 +1,7 @@
 package com.noted.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -53,7 +54,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -100,10 +100,9 @@ fun ToolbarItem.barFormat(): BarFormat? = when (this) {
 }
 
 /**
- * «Organizar»: diálogo centrado del 75 % de la pantalla, «Restablecer»,
- * título y «Hecho» arriba, y una fila por botón con su ícono, su nombre y la agarradera. El
- * arrastre empieza al apoyar el dedo en la agarradera y se guarda al soltar; «Restablecer» vuelve
- * al de fábrica sin preguntar ni cerrar.
+ * Lo que abre «Editar»: diálogo centrado del 75 % de la pantalla, «Hecho» arriba, y una fila por
+ * botón con su ícono, su nombre y la agarradera. El arrastre empieza al apoyar el dedo en la
+ * agarradera y se guarda al soltar.
  *
  * Un interruptor por fila que muestra u
  * oculta el botón en la barra. Un botón oculto conserva su lugar y se ve atenuado.
@@ -115,7 +114,8 @@ fun ArrangeToolbarDialog(
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // Sin fillMaxSize: si el contenido ocupa toda la ventana, tocar afuera no cierra el diálogo.
+        BoxWithConstraints(contentAlignment = Alignment.Center) {
             val colors = MaterialTheme.colorScheme
             // Mientras se arrastra, el orden es local; al soltar se guarda.
             var order by remember { mutableStateOf(layout.order) }
@@ -135,18 +135,9 @@ fun ArrangeToolbarDialog(
                 Column {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End,
                         modifier = Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 10.dp)
                     ) {
-                        TextButton(onClick = { onChange(ToolbarLayout.DEFAULT) }) {
-                            Text("Restablecer", fontSize = 16.sp, color = colors.primary)
-                        }
-                        Text(
-                            "Organizar",
-                            fontSize = 18.sp,
-                            color = colors.onBackground,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f)
-                        )
                         TextButton(onClick = onDismiss) {
                             Text("Hecho", fontSize = 16.sp, color = colors.primary)
                         }

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,7 +59,8 @@ fun ColorGridDialog(highlight: Boolean, onPick: (String?) -> Unit, onDismiss: ()
         SideEffect { window?.setDimAmount(0.32f) }
         val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
         val background = if (dark) Color(0xFF1E1E1E) else Color.White
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // Sin fillMaxSize: si el contenido ocupa toda la ventana, tocar afuera no cierra el diálogo.
+        BoxWithConstraints(contentAlignment = Alignment.Center) {
             val width = minOf(579.8.dp, maxWidth - 48.dp)
             Column(
                 Modifier

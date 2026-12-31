@@ -317,7 +317,7 @@ fun NoteEditorScreen(
     var adjustingCover by remember { mutableStateOf(false) }
     // Foto abierta a pantalla completa (portada o ícono) y su título en el visor.
     var viewingPhoto by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
-    // «Editar» al final de la barra abre «Organizar».
+    // «Editar» al final de la barra abre [ArrangeToolbarDialog].
     var arrangingToolbar by remember { mutableStateOf(false) }
     // Después de elegir la foto se pasa directo a acomodarla.
     val coverFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

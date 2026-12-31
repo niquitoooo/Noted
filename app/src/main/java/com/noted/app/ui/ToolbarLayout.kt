@@ -30,7 +30,7 @@ enum class ToolbarItem(val key: String, val label: String) {
 
 /**
  * Cómo se ve la barra: el orden de todos los botones y cuáles están ocultos.
- * el orden se cambia en «Organizar»; además, pedido del usuario, cada
+ * el orden se cambia en «Editar»; además, pedido del usuario, cada
  * botón se puede ocultar y volver a mostrar.
  */
 data class ToolbarLayout(val order: List<ToolbarItem>, val hidden: Set<ToolbarItem>) {
