@@ -119,7 +119,7 @@ class NoteIOMarkdownTest {
 
         val (meta, content) = NoteIO.splitFrontMatter(text)
         assertEquals("Nota completa", meta["title"])
-        assertEquals(note.body, runBlocking { NoteIO.markdownFileToBody(content, note.bookmarks, ::resolve) })
+        assertEquals(note.body, runBlocking { NoteIO.markdownFileToBody(content, note.bookmarks, resolveLink = ::resolve) })
     }
 
     private fun withIcon(icon: String?): Note = note().copy(icon = icon)

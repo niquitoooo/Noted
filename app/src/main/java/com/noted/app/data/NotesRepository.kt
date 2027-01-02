@@ -134,6 +134,9 @@ class NotesRepository internal constructor(
      */
     private val freshIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
+    /** Notas a medio importar: no se guardan hasta estar completas (ver [importNote]). */
+    private val importing = java.util.Collections.synchronizedSet(HashSet<String>())
+
     /** Notas con un adjunto o un enlace cargándose: no se descartan mientras tanto. */
     private val busyNotes = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
@@ -156,6 +159,26 @@ class NotesRepository internal constructor(
             return block()
         } finally {
             endWork(noteId)
+        }
+    }
+
+    /**
+     * Crea una nota y la completa con [fill]. Se guarda recién al terminar: si la app se cierra antes,
+     * no queda una nota a medias que la próxima importación daría por hecha.
+     */
+    suspend fun importNote(notebook: String?, id: String, fill: suspend (Note) -> Unit) {
+        importing.add(id)
+        val note = createNote(notebook, id)
+        importing.add(note.id)
+        try {
+            whileBusy(note.id) { fill(note) }
+        } catch (e: Throwable) {
+            deletePermanently(note.id)
+            throw e
+        } finally {
+            importing.remove(id)
+            importing.remove(note.id)
+            scheduleSave()
         }
     }
 
@@ -1288,6 +1311,7 @@ class NotesRepository internal constructor(
         val linked = current.flatMapTo(HashSet()) { holder -> holder.noteLinkIds.filter { it != holder.id } }
         for (note in current) {
             val before = lastPersisted[note.id]
+            if (before == null && note.id in importing) continue
             if (note.id in freshIds && isEmpty(note) && note.id !in linked) continue
             val bodyChanged = before != null && before.body != note.body
             val revision = when {

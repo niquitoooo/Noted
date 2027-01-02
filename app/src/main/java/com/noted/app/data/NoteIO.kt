@@ -19,8 +19,21 @@ import java.util.UUID
  */
 object NoteIO {
 
-    /** [inTrashedNotebook]: notas que no se importaron porque su cuaderno está en la papelera. */
-    data class ImportResult(val notes: Int, val attachments: Int, val skipped: Int, val inTrashedNotebook: Int = 0)
+    /**
+     * [skipped]: notas que ya estaban en la app. [inTrashedNotebook]: notas que no se importaron porque
+     * su cuaderno está en la papelera. [failed]: archivos que no se pudieron leer o copiar.
+     * [outdated]: versiones viejas, o notas borradas, que quedaron en una carpeta exportada varias
+     * veces. [empty]: archivos sin texto.
+     */
+    data class ImportResult(
+        val notes: Int,
+        val attachments: Int,
+        val skipped: Int,
+        val inTrashedNotebook: Int = 0,
+        val failed: Int = 0,
+        val outdated: Int = 0,
+        val empty: Int = 0
+    )
 
     /** El cuaderno de una nota importada: el del encabezado o, si no tiene, la carpeta. */
     internal fun importNotebook(meta: Map<String, String>, folder: String?): String? =
@@ -35,6 +48,29 @@ object NoteIO {
     private data class Entry(val path: String, val doc: DocumentFile)
 
     private val MARKDOWN_LINK = Regex("!?\\[([^\\]]*)]\\(([^)\\s]+)\\)")
+    private val CODE = Regex("(?m)^[ \\t]*```[^`\\n]*\\n[\\s\\S]*?^[ \\t]*```[^`\\n]*$|`[^`\\n]+`")
+
+    /**
+     * Los enlaces de [markdown], sin lo que está en código (`lista[i](x)` no es un enlace). Uno que
+     * ocupa todo el renglón cuenta igual: así se escriben los adjuntos, y una nota puede tener un
+     * ``` sin cerrar antes de uno.
+     */
+    private fun markdownLinks(markdown: String): List<MatchResult> {
+        val code = CODE.findAll(markdown).map { it.range }.toList()
+        return MARKDOWN_LINK.findAll(markdown).filter { link ->
+            code.none { link.range.first in it } ||
+                (markdown.substring(0, link.range.first).substringAfterLast('\n').isBlank() &&
+                    markdown.substring(link.range.last + 1).substringBefore('\n').isBlank())
+        }.toList()
+    }
+
+    /** Las carpetas de nuestro export que no tienen notas. */
+    private val EXPORT_DIRS = listOf("attachments", "icons", "covers", "bookmarks")
+
+    /** Si el encabezado es el de una nota exportada por esta app. */
+    private fun isOwnExport(meta: Map<String, String>): Boolean =
+        meta["id"]?.let { NotesRepository.isSafeId(it) } == true &&
+            meta["created"]?.let { parseInstant(it) } != null && meta["updated"]?.let { parseInstant(it) } != null
 
     // --------------------------------------------------------------- importar
 
@@ -56,31 +92,58 @@ object NoteIO {
         var attachmentCount = 0
         var skipped = 0
         var inTrashedNotebook = 0
+        var failed = 0
+        var outdated = 0
+        var empty = 0
         val trashedNotebooks = repo.notebooksTrashed.value
+        val noteIdByPath = HashMap<String, String>()
+
+        val raws = HashMap<Entry, String?>()
+        fun raw(entry: Entry): String? =
+            raws.getOrPut(entry) { readText(context, entry.doc)?.removePrefix("\uFEFF") }
+
+        // Dónde hay un export nuestro: la carpeta elegida o una de adentro (si se eligió la de arriba).
+        val texts = entries.filter { isText(it.path) }
+        val roots = texts.filter { entry ->
+            entry.path.substringBeforeLast('/', "").substringAfterLast('/').lowercase(Locale.ROOT) !in EXPORT_DIRS &&
+                raw(entry)?.let { isOwnExport(splitFrontMatter(it).first) } == true
+        }.mapTo(linkedSetOf("")) { it.path.substringBeforeLast('/', "").lowercase(Locale.ROOT) }
+        fun inRoot(root: String, name: String) = if (root.isEmpty()) name else "$root/$name"
+        /** La ruta de un archivo dentro de su export si está en una de [EXPORT_DIRS], o null. */
+        fun exportDirPath(path: String): String? = roots.firstNotNullOfOrNull { root ->
+            EXPORT_DIRS.firstOrNull { path.lowercase(Locale.ROOT).startsWith(inRoot(root, it) + "/") }
+                ?.let { path.substring(if (root.isEmpty()) 0 else root.length + 1) }
+        }
+
+        // Cuadernos (nuestro export), con su ícono; también los vacíos. Antes que las notas, así
+        // quedan en el orden del export.
+        roots.forEach { root ->
+            val entry = byPath[inRoot(root, NOTEBOOKS_FILE)] ?: return@forEach
+            val icons = readText(context, entry.doc)?.let { notebooksFromJson(it) }.orEmpty()
+            // Cada cuaderno nuevo va arriba de todo: se crean del último al primero.
+            icons.entries.reversed().forEach { (raw, icon) ->
+                val name = repo.createNotebook(raw) ?: return@forEach
+                if (icon.isEmpty()) return@forEach
+                if (icon.startsWith(NotesRepository.ICON_EMOJI)) {
+                    repo.setNotebookEmojiIcon(name, icon.removePrefix(NotesRepository.ICON_EMOJI))
+                } else {
+                    val file = byPath[inRoot(root, icon.lowercase(Locale.ROOT))]
+                    if (file == null || !repo.setNotebookIconFromUri(name, file.doc.uri)) failed++
+                }
+            }
+        }
 
         // Primera pasada: leer cada .md y decidir el id de su nota (sin crearla
         // todavía). Así, en la segunda, un enlace a otro .md del mismo export se puede
-        // convertir en una nota de adentro, y si se corta a la mitad no quedan notas
-        // vacías. Las carpetas attachments/, icons/ y bookmarks/ de nuestro export no son notas.
-        val candidates = entries.asSequence()
-            .filter { !it.doc.isDirectory }
-            .filter { isText(it.doc.name) }
-            .filterNot { entry ->
-                val lower = entry.path.lowercase(Locale.ROOT)
-                lower.startsWith("attachments/") || lower.startsWith("icons/") || lower.startsWith("covers/") ||
-                    lower.startsWith("bookmarks/")
-            }
-            .toList()
-        val raws = HashMap<Entry, String?>()
-        fun raw(entry: Entry): String? =
-            raws.getOrPut(entry) { readText(context, entry.doc)?.removePrefix("﻿") }
+        // convertir en una nota de adentro. Las carpetas de adjuntos, íconos, portadas y
+        // tarjetas de nuestro export no son notas.
+        val candidates = texts.filter { exportDirPath(it.path) == null }
         // Un .txt que enlaza un .md es un adjunto de esa nota (los de files/ en un export).
         // No es una nota aparte.
         val linkedText = linkedTextFiles(
             candidates.filter { isMarkdown(it.doc.name) }.mapNotNull { entry -> raw(entry)?.let { entry.path to it } },
             byPath, byName
         )
-        val textEntries = candidates.filterNot { it in linkedText }.take(2000)
 
         data class Planned(
             val entry: Entry,
@@ -89,43 +152,96 @@ object NoteIO {
             val id: String,
             val folder: String?
         )
-        val planned = ArrayList<Planned>()
-        val noteIdByPath = HashMap<String, String>()
-        // Ids ya usados en esta misma importación (dos copias del mismo export).
-        val plannedIds = HashSet<String>()
-        textEntries.forEach { entry ->
+        val parsed = ArrayList<Planned>()
+        val noteEntries = candidates.filterNotTo(LinkedHashSet()) { it in linkedText }
+        noteEntries.forEach { entry ->
             val raw = raw(entry)
-            if (raw.isNullOrBlank()) {
-                skipped++
+            if (raw == null) {
+                failed++
+                return@forEach
+            }
+            if (raw.isBlank()) {
+                empty++
                 return@forEach
             }
             val (meta, content) = splitFrontMatter(raw)
             // Un id que no sirve como nombre de carpeta (".", "..") no se usa.
-            val originalId = meta["id"]?.trim()?.takeIf { NotesRepository.isSafeId(it) }
-            // Ya importada antes (mismo id): no se duplica, pero los enlaces a ella
-            // de las otras notas siguen apuntando a la que ya está.
-            if (originalId != null && (repo.findNote(originalId) != null || originalId in plannedIds)) {
-                noteIdByPath[entry.path.lowercase(Locale.ROOT)] = originalId
-                skipped++
-                return@forEach
-            }
-            val id = originalId ?: UUID.randomUUID().toString()
+            val id = meta["id"]?.trim()?.takeIf { NotesRepository.isSafeId(it) } ?: UUID.randomUUID().toString()
+            // Una nota suelta de nuestro export no es del cuaderno que se llama como la carpeta.
             val folder = entry.path.substringBeforeLast('/', "")
                 .substringAfterLast('/')
-                .takeIf { it.isNotBlank() }
-            // A un cuaderno de la papelera no se importa: hay que restaurarlo primero.
-            if (goesToTrashedNotebook(meta, folder, trashedNotebooks)) {
-                inTrashedNotebook++
-                return@forEach
-            }
-            planned.add(Planned(entry, meta, content, id, folder))
-            plannedIds.add(id)
+                .takeIf { it.isNotBlank() && !isOwnExport(meta) }
+            parsed.add(Planned(entry, meta, content, id, folder))
             noteIdByPath[entry.path.lowercase(Locale.ROOT)] = id
         }
 
-        planned.forEach { (entry, meta, content, id, folder) ->
-            val note = repo.createNote(folder, id)
-            // Si el id ya estaba en uso, createNote dio uno nuevo: los enlaces de las
+        // Exportar de nuevo en la misma carpeta deja el .md viejo de una nota renombrada o
+        // borrada: de cada nota vale la versión más nueva, y las borradas no vuelven.
+        val deleted = roots.flatMapTo(HashSet()) { root ->
+            byPath[inRoot(root, DELETED_FILE)]?.let { readText(context, it.doc) }?.let { deletedFromJson(it) }.orEmpty()
+        }
+        val newest = parsed.groupBy { it.id }.values.map { copies ->
+            copies.singleOrNull() ?: copies.maxWith(
+                compareBy({ it.meta["updated"]?.let(::parseInstant) ?: 0L }, { it.entry.doc.lastModified() })
+            )
+        }
+        outdated += parsed.size - newest.size
+        val planned = ArrayList<Planned>()
+        val existing = ArrayList<Planned>()
+        newest.forEach { note ->
+            when {
+                // Ya importada antes (mismo id): no se duplica, pero los enlaces a ella
+                // de las otras notas siguen apuntando a la que ya está.
+                repo.findNote(note.id) != null -> {
+                    existing.add(note)
+                    skipped++
+                }
+                note.id in deleted -> {
+                    outdated++
+                    noteIdByPath.values.removeAll { it == note.id }
+                }
+                // A un cuaderno de la papelera no se importa: hay que restaurarlo primero.
+                goesToTrashedNotebook(note.meta, note.folder, trashedNotebooks) -> {
+                    inTrashedNotebook++
+                    noteIdByPath.values.removeAll { it == note.id }
+                }
+                else -> planned.add(note)
+            }
+        }
+
+        /** Un enlace del .md en [path]: a otra nota, o a un archivo que pasa a ser adjunto. Null: queda como está. */
+        suspend fun replaceLink(noteId: String, path: String, label: String, target: String): LinkReplacement? {
+            val file = resolveTarget(target, path, byPath, byName)
+            if (file == null) {
+                if (target.startsWith("attachments/")) failed++
+                return null
+            }
+            noteIdByPath[file.path.lowercase(Locale.ROOT)]?.let { return LinkReplacement("[$label](noted://note/$it)") }
+            // Una nota que no se importó (borrada, vacía, de un cuaderno en la papelera) no es un adjunto.
+            if (file in noteEntries) return null
+            // El export le antepone "<id>_" al nombre solo en attachments/: se saca, así cada ida
+            // y vuelta no le suma otro prefijo.
+            val name = importedAttachmentName(exportDirPath(file.path) ?: file.path, file.doc.name, label)
+            val attachment = repo.addAttachment(
+                noteId = noteId,
+                uri = file.doc.uri,
+                knownName = name,
+                knownMime = file.doc.type?.takeIf { it != "application/octet-stream" } ?: guessMime(name ?: "")
+            )
+            if (attachment == null) {
+                failed++
+                return null
+            }
+            attachmentCount++
+            return LinkReplacement(NoteMarkdown.attachmentToken(attachment), attachment)
+        }
+
+        // Cada nota creada va arriba de todo: de la última a la primera quedan en el orden del export.
+        planned.sortedByDescending { it.meta["order"]?.toIntOrNull() ?: Int.MAX_VALUE }
+            .forEach { (entry, meta, content, id, folder) ->
+            val notebook = importNotebook(meta, folder)?.let { repo.createNotebook(it) }
+            repo.importNote(notebook, id) { note ->
+            // Si el id ya estaba en uso, la nota recibió uno nuevo: los enlaces de las
             // otras notas tienen que apuntar a ese.
             if (note.id != id) noteIdByPath[entry.path.lowercase(Locale.ROOT)] = note.id
             var body = content
@@ -148,64 +264,35 @@ object NoteIO {
             // Las tarjetas se crean antes de convertir el cuerpo: así la marca las encuentra.
             val (importedCards, cardBody) = safeBookmarks(bookmarksFromFrontMatter(meta["bookmarks"].orEmpty()), body)
             body = withMissingMarks(importedCards, cardBody)
-            // La nota queda ocupada mientras se crean sus tarjetas y adjuntos: releaseUnusedContents
-            // no las aparta a mitad de la importación.
             val icon = meta["icon"]
-            repo.whileBusy(note.id) {
             val cards = importedCards.map { card ->
                 fun uriOf(path: String?) =
-                    path?.let { resolveTarget(it, entry.path, byPath, byName) }?.takeIf { f -> !f.doc.isDirectory }?.doc?.uri
+                    path?.let { resolveTarget(it, entry.path, byPath, byName) }?.doc?.uri
+                val image = uriOf(card.image)
+                val favicon = uriOf(card.favicon)
                 val saved = repo.addKnownBookmark(
                     note.id,
                     Bookmark(
                         id = card.id, url = card.url, title = card.title,
                         description = card.description, siteName = card.siteName
                     ),
-                    uriOf(card.image), uriOf(card.favicon)
+                    image, favicon
                 )
+                if (card.image != null && saved.imageFile == null) failed++
+                if (card.favicon != null && saved.faviconFile == null) failed++
                 // Si el id ya tenía imágenes de otra tarjeta, el repositorio le dio uno nuevo.
                 if (saved.id != card.id) body = renameBookmarkMark(body, card.id, saved.id)
                 saved
             }
 
             val html = markdownFileToBody(body, cards) { label, target ->
-                val replacement = resolveTarget(target, entry.path, byPath, byName)
-                val linkedNoteId = replacement?.let { noteIdByPath[it.path.lowercase(Locale.ROOT)] }
-                when {
-                    linkedNoteId != null ->
-                        LinkReplacement("[$label](noted://note/$linkedNoteId)")
-
-                    replacement != null && !replacement.doc.isDirectory -> {
-                        val attachment = repo.addAttachment(
-                            noteId = note.id,
-                            uri = replacement.doc.uri,
-                            // El export le antepone "<id>_" al nombre solo en attachments/:
-                            // se saca, así cada ida y vuelta no le suma otro prefijo.
-                            knownName = importedAttachmentName(replacement.path, replacement.doc.name),
-                            knownMime = replacement.doc.type
-                                ?: guessMime(replacement.doc.name ?: "")
-                        )
-                        attachment?.let {
-                            attachmentCount++
-                            LinkReplacement(NoteMarkdown.attachmentToken(it), it)
-                        }
-                    }
-
-                    // Ruta relativa que no se encontró: queda solo el texto del enlace.
-                    !target.startsWith("http", true) &&
-                        !target.startsWith("mailto", true) &&
-                        !target.startsWith("noted://", true) ->
-                        LinkReplacement(label)
-
-                    else -> null
-                }
+                replaceLink(note.id, entry.path, label, target)
             }
 
             repo.update(note.id) {
                 it.copy(
                     title = title,
                     body = html,
-                    notebook = meta["notebook"] ?: it.notebook,
                     icon = inlineIcon(icon),
                     pinned = meta["pinned"] == "true",
                     createdAt = meta["created"]?.let { value -> parseInstant(value) }
@@ -215,12 +302,10 @@ object NoteIO {
                         ?: System.currentTimeMillis()
                 )
             }
-            }
             // Ícono propio exportado como archivo en la carpeta icons/.
             if (icon != null && iconIsFile(icon)) {
-                resolveTarget(icon, entry.path, byPath, byName)?.let { file ->
-                    repo.setIconFromUri(note.id, file.doc.uri)
-                }
+                val file = resolveTarget(icon, entry.path, byPath, byName)
+                if (file == null || !repo.setIconFromUri(note.id, file.doc.uri)) failed++
             }
             // Portada (nuestro export): color o degradado tal cual, imagen desde covers/; y su encuadre.
             meta["cover"]?.takeIf { it.isNotBlank() }?.let { cover ->
@@ -228,36 +313,34 @@ object NoteIO {
                 if (cover.startsWith(NotesRepository.COVER_COLOR) || cover.startsWith(NotesRepository.COVER_GRADIENT)) {
                     repo.setCoverPreset(note.id, cover)
                 } else {
-                    resolveTarget(cover, entry.path, byPath, byName)?.let { file ->
-                        repo.setCoverFromUri(note.id, file.doc.uri)
-                    }
+                    val file = resolveTarget(cover, entry.path, byPath, byName)
+                    if (file == null || !repo.setCoverFromUri(note.id, file.doc.uri)) failed++
                 }
                 if (crop != null) repo.setCoverCrop(note.id, crop.first, crop.second, crop.third)
+            }
             }
             noteCount++
         }
 
-        // Cuadernos (nuestro export), con su ícono; también los vacíos.
-        byPath[NOTEBOOKS_FILE]?.let { entry ->
-            val icons = readText(context, entry.doc)?.let { notebooksFromJson(it) }.orEmpty()
-            // Cada cuaderno nuevo va arriba de todo: se crean del último al primero para que
-            // queden en el orden del export.
-            icons.entries.reversed().forEach { (raw, icon) ->
-                // Los cuadernos vacíos también vienen en el export: se crean igual.
-                val name = repo.createNotebook(raw) ?: return@forEach
-                if (icon.isEmpty()) return@forEach
-                if (icon.startsWith(NotesRepository.ICON_EMOJI)) {
-                    repo.setNotebookEmojiIcon(name, icon.removePrefix(NotesRepository.ICON_EMOJI))
-                } else {
-                    byPath[icon.lowercase(Locale.ROOT)]?.let { file ->
-                        repo.setNotebookIconFromUri(name, file.doc.uri)
-                    }
+        // Un adjunto que falló en una importación anterior dejó su enlace al archivo en la nota:
+        // se vuelve a intentar.
+        existing.forEach { (entry, _, _, id) ->
+            val note = repo.findNote(id)?.takeUnless { it.trashed } ?: return@forEach
+            val markdown = NoteMarkdown.fromHtml(note.body, note.attachments, note.bookmarks)
+            val pending = markdownLinks(markdown).any { it.groupValues[2].startsWith("attachments/") }
+            if (!pending) return@forEach
+            repo.whileBusy(id) {
+                val html = markdownFileToBody(markdown, note.bookmarks, note.attachments) { label, target ->
+                    if (target.startsWith("attachments/")) replaceLink(id, entry.path, label, target) else null
                 }
+                // Si la nota se editó mientras tanto, gana lo escrito.
+                repo.update(id) { if (it.body == note.body) it.copy(body = html) else it }
             }
         }
 
+        rememberExported(context, planned.map { it.id })
         repo.flush()
-        ImportResult(noteCount, attachmentCount, skipped, inTrashedNotebook)
+        ImportResult(noteCount, attachmentCount, skipped, inTrashedNotebook, failed, outdated, empty)
     }
 
     /** Una tarjeta del renglón `bookmarks:`; [image] y [favicon] son rutas relativas al .md. */
@@ -406,17 +489,18 @@ object NoteIO {
     /**
      * El cuerpo HTML de una nota importada a partir del Markdown de su archivo (sin el
      * encabezado). Cada enlace pasa por [resolveLink]; `null` lo deja como está. Los
-     * adjuntos que devuelve se leen como bloques, igual que en el editor.
+     * adjuntos que devuelve, y los de [known], se leen como bloques, igual que en el editor.
      */
     internal suspend fun markdownFileToBody(
         markdown: String,
         bookmarks: List<Bookmark>,
+        known: List<Attachment> = emptyList(),
         resolveLink: suspend (label: String, target: String) -> LinkReplacement?
     ): String {
-        val attachments = ArrayList<Attachment>()
+        val attachments = ArrayList(known)
         val builder = StringBuilder()
         var last = 0
-        MARKDOWN_LINK.findAll(markdown).forEach { match ->
+        markdownLinks(markdown).forEach { match ->
             builder.append(markdown, last, match.range.first)
             val replacement = resolveLink(match.groupValues[1], match.groupValues[2])
             replacement?.attachment?.let(attachments::add)
@@ -455,9 +539,28 @@ object NoteIO {
      * El nombre de un adjunto importado. El export de la app antepone "<id de 8>_" a los
      * archivos de attachments/ y se saca, así cada ida y vuelta no le suma otro prefijo; fuera
      * de esa carpeta el nombre queda tal cual ("20250902_105830.gif" es una fecha, no un id).
+     * Si el archivo salió con el nombre cortado o con signos cambiados, el entero está en el
+     * texto del enlace, [label].
      */
-    internal fun importedAttachmentName(path: String, name: String?): String? =
-        if (path.lowercase(Locale.ROOT).startsWith("attachments/")) name?.replace(EXPORT_PREFIX, "") else name
+    internal fun importedAttachmentName(path: String, name: String?, label: String? = null): String? {
+        if (!path.lowercase(Locale.ROOT).startsWith("attachments/")) return name
+        val fileName = name?.replace(EXPORT_PREFIX, "") ?: return null
+        // attachmentToken cambia estos dos signos en el texto del enlace.
+        if (label == null || fileName.replace("]", "］").replace(")", "）") == label) return fileName
+        val full = label.replace("］", "]").replace("）", ")")
+        // Las versiones anteriores cortaban el nombre sin cuidar la extensión.
+        val cutBefore = full.length > MAX_FILE_NAME && fileName.startsWith(sanitize(full))
+        return if (attachmentFileName(full) == fileName || cutBefore) full else fileName
+    }
+
+    private const val MAX_FILE_NAME = 80
+
+    /** [sanitize], pero si hay que cortar el nombre conserva la extensión. */
+    private fun attachmentFileName(name: String): String {
+        val extension = name.substringAfterLast('.', "")
+        if (name.length <= MAX_FILE_NAME || extension.length !in 1..10) return sanitize(name)
+        return sanitize(name.substringBeforeLast('.').take(MAX_FILE_NAME - 1 - extension.length) + "." + extension)
+    }
 
     private const val UNTITLED = "Sin título"
 
@@ -469,7 +572,7 @@ object NoteIO {
         runCatching { Instant.parse(value).toEpochMilli() }.getOrNull()
 
     private fun collect(dir: DocumentFile, path: String, out: MutableList<Entry>, depth: Int) {
-        if (depth > 8 || out.size > 6000) return
+        if (depth > 32) return
         val children = runCatching { dir.listFiles() }.getOrNull() ?: return
         for (child in children) {
             val name = child.name ?: continue
@@ -494,7 +597,7 @@ object NoteIO {
         val linked = LinkedHashSet<T>()
         markdownFiles.forEach { (path, text) ->
             val (_, content) = splitFrontMatter(text)
-            MARKDOWN_LINK.findAll(content).forEach { match ->
+            markdownLinks(content).forEach { match ->
                 val target = match.groupValues[2]
                 if (linkPath(target).lowercase(Locale.ROOT).endsWith(".txt")) {
                     resolveTarget(target, path, byPath, byName)?.let(linked::add)
@@ -623,7 +726,58 @@ object NoteIO {
         return result
     }
 
+    // --------------------------------------------------------------- borradas
+
+    /** Archivo del export con los ids de las notas que se borraron y todavía tienen su .md ahí. */
+    internal const val DELETED_FILE = "deleted.json"
+
+    internal fun deletedToJson(ids: Collection<String>): String =
+        JSONObject().put("deleted", JSONArray(ids.sorted())).toString(2)
+
+    /** Lee [deletedToJson]. Un archivo roto da una lista vacía. */
+    internal fun deletedFromJson(text: String): Set<String> {
+        val array = runCatching { JSONObject(text).optJSONArray("deleted") }.getOrNull() ?: return emptySet()
+        return (0 until array.length()).mapTo(HashSet()) { array.optString(it) }
+    }
+
+    private const val EXPORTED_IDS = "exportedIds"
+
+    private fun exportedIds(context: Context): Set<String> =
+        context.getSharedPreferences("noted", Context.MODE_PRIVATE).getStringSet(EXPORTED_IDS, null).orEmpty()
+
+    /** Anota notas que este aparato exportó o importó: si después faltan, es que se borraron acá. */
+    private fun rememberExported(context: Context, ids: Collection<String>) {
+        context.getSharedPreferences("noted", Context.MODE_PRIVATE).edit()
+            .putStringSet(EXPORTED_IDS, exportedIds(context) + ids).apply()
+    }
+
     // --------------------------------------------------------------- exportar
+
+    /**
+     * Una carpeta del export con sus archivos leídos una sola vez: `DocumentFile.findFile` le
+     * pregunta al sistema el nombre de cada archivo cada vez que busca.
+     */
+    private class ExportDir(val doc: DocumentFile) {
+        // Sin distinguir mayúsculas, como el almacenamiento de Android.
+        private val files = HashMap<String, DocumentFile>()
+        private val dirs = HashMap<String, ExportDir?>()
+
+        init {
+            doc.listFiles().forEach { file -> file.name?.let { files[it.lowercase(Locale.ROOT)] = file } }
+        }
+
+        val hasNotes = files.keys.any { it.endsWith(".md") }
+
+        fun find(name: String): DocumentFile? = files[name.lowercase(Locale.ROOT)]
+
+        /** El archivo [name], y si no está lo crea. */
+        fun file(mime: String, name: String): DocumentFile? =
+            find(name) ?: doc.createFile(mime, name)?.also { files[name.lowercase(Locale.ROOT)] = it }
+
+        /** La carpeta [name] de adentro, y si no está la crea. */
+        fun dir(name: String): ExportDir? =
+            dirs.getOrPut(name) { (find(name) ?: doc.createDirectory(name))?.let { ExportDir(it) } }
+    }
 
     /** [notes]: notas escritas bien; [failed]: notas o archivos que no se pudieron escribir. */
     data class ExportResult(val notes: Int, val failed: Int)
@@ -633,14 +787,17 @@ object NoteIO {
         repo: NotesRepository,
         treeUri: Uri
     ): ExportResult = withContext(Dispatchers.IO) {
-        val root = DocumentFile.fromTreeUri(context, treeUri)
+        val root = DocumentFile.fromTreeUri(context, treeUri)?.let { ExportDir(it) }
             ?: return@withContext ExportResult(0, 1)
-        val attachmentsDir = root.findFile("attachments") ?: root.createDirectory("attachments")
-            ?: return@withContext ExportResult(0, 1)
+        val attachmentsDir = root.dir("attachments") ?: return@withContext ExportResult(0, 1)
 
         var count = 0
         var failed = 0
-        val notes = repo.notes.value.filterNot { it.trashed }
+        // Lo que está en la papelera no se exporta: ni notas ni cuadernos con lo que tienen adentro.
+        val trashedNotebooks = repo.notebooksTrashed.value
+        val hidden = hiddenWithTrashedNotebooks(repo.notes.value, trashedNotebooks)
+        val notes = repo.notes.value.filterNot { it.trashed || it.id in hidden }
+        val order = notes.sortedBy { it.sortOrder }.withIndex().associate { (i, note) -> note.id to i }
 
         // Nombre de archivo de cada nota antes de escribir ninguna: los enlaces a
         // notas de adentro apuntan al .md de esa nota.
@@ -656,18 +813,18 @@ object NoteIO {
             note.id to candidate
         }
 
-        // La carpeta bookmarks/ se busca o crea una sola vez, y solo si alguna tarjeta la necesita.
-        val bookmarksDir by lazy { root.findFile("bookmarks") ?: root.createDirectory("bookmarks") }
-
         notes.forEach { note ->
             val attachmentPaths = LinkedHashMap<String, String>()
             note.attachments.forEach { attachment ->
                 val file = repo.attachmentFile(attachment)
-                if (!file.exists()) return@forEach
+                if (!file.exists()) {
+                    failed++
+                    return@forEach
+                }
 
                 // Con el id del adjunto en el nombre, dos archivos que se llaman
                 // igual en la misma nota no se pisan.
-                val exportName = "${attachment.id.take(8)}_${sanitize(attachment.name)}"
+                val exportName = "${attachment.id.take(8)}_${attachmentFileName(attachment.name)}"
                 // El sistema puede cambiarle el nombre (agregar la extensión): el
                 // enlace usa el nombre con el que quedó de verdad.
                 val written = copyToDocument(context, attachmentsDir, exportName, attachment.mime, file)
@@ -679,10 +836,9 @@ object NoteIO {
                 val iconFile = repo.iconFile(note)
                 when {
                     iconFile == null -> icon
-                    !iconFile.exists() -> null
+                    !iconFile.exists() -> null.also { failed++ }
                     else -> {
-                        val iconsDir = root.findFile("icons") ?: root.createDirectory("icons")
-                        iconsDir?.let { dir ->
+                        root.dir("icons")?.let { dir ->
                             val mime = iconMime(iconFile)
                             val written = copyToDocument(context, dir, iconFile.name, mime, iconFile)
                             if (written == null) failed++
@@ -695,8 +851,8 @@ object NoteIO {
             val bookmarkPaths = HashMap<String, BookmarkFilePaths>()
             note.bookmarks.forEach { bookmark ->
                 fun export(file: File?, mime: String): String? {
-                    if (file == null || !file.exists()) return null
-                    val written = bookmarksDir?.let { copyToDocument(context, it, file.name, mime, file) }
+                    if (file == null) return null
+                    val written = root.dir("bookmarks")?.takeIf { file.exists() }?.let { copyToDocument(context, it, file.name, mime, file) }
                     if (written == null) failed++
                     return "bookmarks/${written ?: return null}"
                 }
@@ -712,10 +868,9 @@ object NoteIO {
                 val coverFile = repo.coverFile(note)
                 when {
                     coverFile == null -> cover
-                    !coverFile.exists() -> null
+                    !coverFile.exists() -> null.also { failed++ }
                     else -> {
-                        val coversDir = root.findFile("covers") ?: root.createDirectory("covers")
-                        coversDir?.let { dir ->
+                        root.dir("covers")?.let { dir ->
                             val written = copyToDocument(context, dir, coverFile.name, "image/jpeg", coverFile)
                             if (written == null) failed++
                             linkTarget("covers/${written ?: coverFile.name}")
@@ -724,7 +879,7 @@ object NoteIO {
                 }
             }
 
-            val markdown = noteToMarkdownFile(note, attachmentPaths, fileNames, iconValue, bookmarkPaths, coverValue)
+            val markdown = noteToMarkdownFile(note, attachmentPaths, fileNames, iconValue, bookmarkPaths, coverValue, order[note.id])
 
             if (writeDocument(context, root, fileNames.getValue(note.id), "text/markdown", markdown)) {
                 count++
@@ -736,14 +891,17 @@ object NoteIO {
         // Todos los cuadernos, también los vacíos: emoji tal cual, imagen en icons/, "" sin ícono.
         val notebookIcons = LinkedHashMap<String, String>()
         val allIcons = repo.notebookIcons.value
-        repo.notebookOrder.value.filter { it in allIcons }.forEach { name ->
+        repo.notebookOrder.value.filter { it in allIcons && it !in trashedNotebooks }.forEach { name ->
             val icon = allIcons.getValue(name)
             val file = repo.notebookIconFile(icon)
             when {
                 file == null -> notebookIcons[name] = icon
-                !file.exists() -> notebookIcons[name] = ""
+                !file.exists() -> {
+                    failed++
+                    notebookIcons[name] = ""
+                }
                 else -> {
-                    val dir = root.findFile("icons") ?: root.createDirectory("icons")
+                    val dir = root.dir("icons")
                     val mime = iconMime(file)
                     val written = dir?.let { copyToDocument(context, it, file.name, mime, file) }
                     if (written == null) failed++
@@ -756,6 +914,17 @@ object NoteIO {
         ) {
             failed++
         }
+
+        // El .md de una nota borrada no se toca, pero se anota: así no vuelve al importar.
+        val ids = notes.map { it.id }.toSet()
+        if (root.hasNotes) {
+            val before = root.find(DELETED_FILE)?.let { readText(context, it) }?.let { deletedFromJson(it) }.orEmpty()
+            val deleted = before + exportedIds(context) - ids
+            if (deleted != before && !writeDocument(context, root, DELETED_FILE, "application/json", deletedToJson(deleted))) {
+                failed++
+            }
+        }
+        rememberExported(context, ids)
 
         repo.flush()
         ExportResult(count, failed)
@@ -772,7 +941,8 @@ object NoteIO {
         noteFiles: Map<String, String>,
         iconValue: String?,
         bookmarkPaths: Map<String, BookmarkFilePaths> = emptyMap(),
-        coverValue: String? = null
+        coverValue: String? = null,
+        order: Int? = null
     ): String {
         var body = NoteMarkdown.fromHtml(note.body, note.attachments, note.bookmarks)
         attachmentPaths.forEach { (id, path) ->
@@ -788,6 +958,7 @@ object NoteIO {
             // El título tal cual: una nota sin título vuelve sin título.
             append("title: ").append(note.title.replace("\n", " ")).append('\n')
             if (note.pinned) append("pinned: true\n")
+            order?.let { append("order: ").append(it).append('\n') }
             note.notebook?.let { append("notebook: ").append(it).append('\n') }
             iconValue?.let { append("icon: ").append(it).append('\n') }
             coverValue?.let {
@@ -810,12 +981,12 @@ object NoteIO {
     /** Escribe un archivo de texto; devuelve si se pudo. */
     private fun writeDocument(
         context: Context,
-        parent: DocumentFile,
+        parent: ExportDir,
         name: String,
         mime: String,
         text: String
     ): Boolean {
-        val doc = parent.findFile(name) ?: parent.createFile(mime, name) ?: return false
+        val doc = parent.file(mime, name) ?: return false
         return runCatching {
             context.contentResolver.openOutputStream(doc.uri, "wt")?.use { stream ->
                 stream.write(text.toByteArray(Charsets.UTF_8))
@@ -826,12 +997,12 @@ object NoteIO {
     /** Copia un archivo; devuelve el nombre con el que quedó, o null si falló. */
     private fun copyToDocument(
         context: Context,
-        parent: DocumentFile,
+        parent: ExportDir,
         name: String,
         mime: String,
         file: File
     ): String? {
-        val doc = parent.findFile(name) ?: parent.createFile(mime, name) ?: return null
+        val doc = parent.file(mime, name) ?: return null
         val ok = runCatching {
             context.contentResolver.openOutputStream(doc.uri, "wt")?.use { output ->
                 file.inputStream().use { input -> input.copyTo(output, 128 * 1024) }
@@ -842,7 +1013,7 @@ object NoteIO {
 
     private fun sanitize(name: String): String {
         val clean = name.replace(Regex("[\\\\/:*?\"<>|\\r\\n\\t]"), "_").trim().trim('.')
-        return clean.take(80).ifBlank { "archivo" }
+        return clean.take(MAX_FILE_NAME).ifBlank { "archivo" }
     }
 
     private fun guessMime(name: String): String {

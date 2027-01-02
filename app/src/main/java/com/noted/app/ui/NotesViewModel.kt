@@ -539,6 +539,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                     emit(
                         "Importadas ${it.notes} nota(s) y ${it.attachments} adjunto(s)" +
                             (if (it.skipped > 0) " (${it.skipped} ya existían)" else "") +
+                            (if (it.failed > 0) ". ${it.failed} archivo(s) no se pudieron leer" else "") +
+                            (if (it.outdated > 0) ". ${it.outdated} no se importaron: son versiones viejas o notas borradas" else "") +
+                            (if (it.empty > 0) ". ${it.empty} archivo(s) vacíos" else "") +
                             if (it.inTrashedNotebook > 0) {
                                 ". ${it.inTrashedNotebook} no se importaron: su cuaderno está en la papelera"
                             } else {
